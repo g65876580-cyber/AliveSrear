@@ -94,6 +94,8 @@ import btm.m.auraplayer.playback.PlayerTheme
 import btm.m.auraplayer.rear.REAR_LYRIC_OFFSET_LIMIT_MS
 import btm.m.auraplayer.rear.RearColorMode
 import btm.m.auraplayer.rear.LocalRearSafeInsetsOverride
+import btm.m.auraplayer.rear.REAR_UI_SCALE_MAX
+import btm.m.auraplayer.rear.REAR_UI_SCALE_MIN
 import btm.m.auraplayer.rear.RearCutoutRect
 import btm.m.auraplayer.rear.RearSafeInsetsPx
 import btm.m.auraplayer.rear.RearScreenDevice
@@ -275,13 +277,28 @@ fun RearPlayerScreen(
             val availableHeight = (maxHeight - safeTop - safeBottom).coerceAtLeast(0.dp)
             // Resize the actual layout viewport. The content reflows inside these constraints;
             // it is never stretched with a scale transform. Offsets remain fractions of the
-            // full panel so dragging still follows the finger.
-            val viewportWidth = availableWidth * rearConfig.uiWidthScale.coerceIn(0.5f, 1.5f)
-            val viewportHeight = availableHeight * rearConfig.uiHeightScale.coerceIn(0.5f, 1.5f)
-            val viewportX = safeStart + (availableWidth - viewportWidth) / 2f +
-                maxWidth * rearConfig.uiOffsetX.coerceIn(-0.75f, 0.75f)
-            val viewportY = safeTop + (availableHeight - viewportHeight) / 2f +
-                maxHeight * rearConfig.uiOffsetY.coerceIn(-0.75f, 0.75f)
+            // full panel so dragging still follows the finger. Cap the viewport to the panel
+            // so the crop handles and the real UI can never leave the screen.
+            val maxWidthScale = if (availableWidth.value > 0f) {
+                (maxWidth.value / availableWidth.value).coerceIn(REAR_UI_SCALE_MIN, REAR_UI_SCALE_MAX)
+            } else {
+                REAR_UI_SCALE_MIN
+            }
+            val maxHeightScale = if (availableHeight.value > 0f) {
+                (maxHeight.value / availableHeight.value).coerceIn(REAR_UI_SCALE_MIN, REAR_UI_SCALE_MAX)
+            } else {
+                REAR_UI_SCALE_MIN
+            }
+            val widthScale = rearConfig.uiWidthScale.coerceIn(REAR_UI_SCALE_MIN, maxWidthScale)
+            val heightScale = rearConfig.uiHeightScale.coerceIn(REAR_UI_SCALE_MIN, maxHeightScale)
+            val viewportWidth = availableWidth * widthScale
+            val viewportHeight = availableHeight * heightScale
+            val viewportX = (safeStart + (availableWidth - viewportWidth) / 2f +
+                maxWidth * rearConfig.uiOffsetX.coerceIn(-0.75f, 0.75f))
+                .coerceIn(0.dp, (maxWidth - viewportWidth).coerceAtLeast(0.dp))
+            val viewportY = (safeTop + (availableHeight - viewportHeight) / 2f +
+                maxHeight * rearConfig.uiOffsetY.coerceIn(-0.75f, 0.75f))
+                .coerceIn(0.dp, (maxHeight - viewportHeight).coerceAtLeast(0.dp))
             BoxWithConstraints(
                 modifier = Modifier
                     .offset(x = viewportX, y = viewportY)

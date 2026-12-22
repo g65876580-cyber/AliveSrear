@@ -33,6 +33,9 @@ import btm.m.auraplayer.AuraViewModel
 import btm.m.auraplayer.data.Song
 import btm.m.auraplayer.lyrics.LyricLine
 import btm.m.auraplayer.rear.LocalRearSafeInsetsOverride
+import btm.m.auraplayer.rear.REAR_UI_OFFSET_LIMIT
+import btm.m.auraplayer.rear.REAR_UI_SCALE_MAX
+import btm.m.auraplayer.rear.REAR_UI_SCALE_MIN
 import btm.m.auraplayer.rear.RearCutoutRect
 import btm.m.auraplayer.rear.RearSafeInsetsPx
 import btm.m.auraplayer.rear.RearScreenConfig
@@ -91,8 +94,11 @@ internal fun RearUiPreview(
             LocalRearUiPreviewMode provides mode,
         ) {
             val density = LocalDensity.current
-            val safePadding = remember(metrics, density) {
-                val extra = with(density) { 10.dp.roundToPx() }
+            val safePadding = remember(metrics) {
+                // computeSafeInsetsPx works in real panel pixels. Convert the resulting
+                // screen insets with the *screen* density, not the preview's inner
+                // density, or the preview UI shifts left of its crop frame.
+                val extra = (10f * metrics.density).roundToInt()
                 val insets = if (metrics.hasCutout) {
                     RearScreenDevice.computeSafeInsetsPx(
                         screenWidthPx = metrics.widthPx,
@@ -107,14 +113,13 @@ internal fun RearUiPreview(
                 } else {
                     RearSafeInsetsPx(extra, extra, extra, extra)
                 }
-                with(density) {
-                    PaddingValues(
-                        start = insets.left.toDp(),
-                        top = insets.top.toDp(),
-                        end = insets.right.toDp(),
-                        bottom = insets.bottom.toDp(),
-                    )
-                }
+                val screenDensity = metrics.density
+                PaddingValues(
+                    start = (insets.left / screenDensity).dp,
+                    top = (insets.top / screenDensity).dp,
+                    end = (insets.right / screenDensity).dp,
+                    bottom = (insets.bottom / screenDensity).dp,
+                )
             }
             CompositionLocalProvider(LocalRearSafeInsetsOverride provides safePadding) {
                 RearUiContent(
@@ -306,12 +311,26 @@ internal data class RearPreviewBoundary(
 
     fun viewportRectPx(config: RearScreenConfig, previewSize: IntSize): Rect? {
         if (previewSize.width <= 0 || previewSize.height <= 0) return null
-        val width = availableWidthPx * config.uiWidthScale.coerceIn(0.5f, 1.5f)
-        val height = availableHeightPx * config.uiHeightScale.coerceIn(0.5f, 1.5f)
-        val left = safeLeftPx + (availableWidthPx - width) / 2f +
-            metrics.widthPx * config.uiOffsetX.coerceIn(-0.75f, 0.75f)
-        val top = safeTopPx + (availableHeightPx - height) / 2f +
-            metrics.heightPx * config.uiOffsetY.coerceIn(-0.75f, 0.75f)
+        val maxWidthScale = if (availableWidthPx > 0) {
+            (metrics.widthPx.toFloat() / availableWidthPx).coerceIn(0.5f, 1.5f)
+        } else {
+            0.5f
+        }
+        val maxHeightScale = if (availableHeightPx > 0) {
+            (metrics.heightPx.toFloat() / availableHeightPx).coerceIn(0.5f, 1.5f)
+        } else {
+            0.5f
+        }
+        val widthScale = config.uiWidthScale.coerceIn(0.5f, maxWidthScale)
+        val heightScale = config.uiHeightScale.coerceIn(0.5f, maxHeightScale)
+        val width = availableWidthPx * widthScale
+        val height = availableHeightPx * heightScale
+        val left = (safeLeftPx + (availableWidthPx - width) / 2f +
+            metrics.widthPx * config.uiOffsetX.coerceIn(-0.75f, 0.75f))
+            .coerceIn(0f, (metrics.widthPx - width).coerceAtLeast(0f))
+        val top = (safeTopPx + (availableHeightPx - height) / 2f +
+            metrics.heightPx * config.uiOffsetY.coerceIn(-0.75f, 0.75f))
+            .coerceIn(0f, (metrics.heightPx - height).coerceAtLeast(0f))
         val scaleX = previewSize.width.toFloat() / metrics.widthPx.coerceAtLeast(1)
         val scaleY = previewSize.height.toFloat() / metrics.heightPx.coerceAtLeast(1)
         return Rect(
@@ -345,5 +364,43 @@ internal fun RearPreviewMetrics.boundary(): RearPreviewBoundary {
         safeTopPx = insets.top,
         safeRightPx = insets.right,
         safeBottomPx = insets.bottom,
+    )
+}
+
+
+internal fun RearPreviewBoundary.fitMaxWidthScale(): Float =
+    minOf(REAR_UI_SCALE_MAX, metrics.widthPx.toFloat() / availableWidthPx)
+
+internal fun RearPreviewBoundary.fitMaxHeightScale(): Float =
+    minOf(REAR_UI_SCALE_MAX, metrics.heightPx.toFloat() / availableHeightPx)
+
+/** Keeps the resized UI, its crop frame and its handles inside the panel bounds. */
+internal fun RearScreenConfig.clampedToScreen(boundary: RearPreviewBoundary): RearScreenConfig {
+    val widthScale = uiWidthScale.coerceIn(REAR_UI_SCALE_MIN, boundary.fitMaxWidthScale())
+    val heightScale = uiHeightScale.coerceIn(REAR_UI_SCALE_MIN, boundary.fitMaxHeightScale())
+    val width = boundary.availableWidthPx * widthScale
+    val height = boundary.availableHeightPx * heightScale
+    val baseLeft = boundary.safeLeftPx + (boundary.availableWidthPx - width) / 2f
+    val baseTop = boundary.safeTopPx + (boundary.availableHeightPx - height) / 2f
+    val minOffsetX = -baseLeft / boundary.metrics.widthPx
+    val maxOffsetX = (boundary.metrics.widthPx - width - baseLeft) / boundary.metrics.widthPx
+    val minOffsetY = -baseTop / boundary.metrics.heightPx
+    val maxOffsetY = (boundary.metrics.heightPx - height - baseTop) / boundary.metrics.heightPx
+    val offsetX = uiOffsetX
+        .coerceIn(minOffsetX, maxOffsetX)
+        .coerceIn(-REAR_UI_OFFSET_LIMIT, REAR_UI_OFFSET_LIMIT)
+    val offsetY = uiOffsetY
+        .coerceIn(minOffsetY, maxOffsetY)
+        .coerceIn(-REAR_UI_OFFSET_LIMIT, REAR_UI_OFFSET_LIMIT)
+    if (widthScale == uiWidthScale && heightScale == uiHeightScale &&
+        offsetX == uiOffsetX && offsetY == uiOffsetY
+    ) {
+        return this
+    }
+    return copy(
+        uiWidthScale = widthScale,
+        uiHeightScale = heightScale,
+        uiOffsetX = offsetX,
+        uiOffsetY = offsetY,
     )
 }

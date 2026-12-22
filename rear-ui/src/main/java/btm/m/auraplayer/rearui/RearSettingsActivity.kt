@@ -893,6 +893,26 @@ private fun RearPreviewPanel(
         boundary.viewportRectPx(config, previewSize.value)
     }
     val latestFrame = rememberUpdatedState(frame)
+    val fitMaxWidthScale = boundary.fitMaxWidthScale()
+    val fitMaxHeightScale = boundary.fitMaxHeightScale()
+    LaunchedEffect(
+        config.uiWidthScale,
+        config.uiHeightScale,
+        config.uiOffsetX,
+        config.uiOffsetY,
+        fitMaxWidthScale,
+        fitMaxHeightScale,
+    ) {
+        val clamped = config.clampedToScreen(boundary)
+        if (clamped != config) {
+            onTransformChange(
+                clamped.uiOffsetX,
+                clamped.uiOffsetY,
+                clamped.uiWidthScale,
+                clamped.uiHeightScale,
+            )
+        }
+    }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Box(
@@ -923,7 +943,7 @@ private fun RearPreviewPanel(
                             detectDragGestures(
                                 onDragStart = { start ->
                                     val f = latestFrame.value
-                                    startConfig = latestConfig.value
+                                    startConfig = latestConfig.value.clampedToScreen(boundary)
                                     dragTotal = Offset.Zero
                                     editMode = if (f == null) {
                                         CropEditMode.NONE
@@ -945,9 +965,9 @@ private fun RearPreviewPanel(
                                     val dy = dragTotal.y * scaleY
 
                                     val minWidth = boundary.availableWidthPx * REAR_UI_SCALE_MIN
-                                    val maxWidth = boundary.availableWidthPx * REAR_UI_SCALE_MAX
+                                    val maxWidth = boundary.availableWidthPx * boundary.fitMaxWidthScale()
                                     val minHeight = boundary.availableHeightPx * REAR_UI_SCALE_MIN
-                                    val maxHeight = boundary.availableHeightPx * REAR_UI_SCALE_MAX
+                                    val maxHeight = boundary.availableHeightPx * boundary.fitMaxHeightScale()
                                     val startWidth = boundary.availableWidthPx *
                                         startCfg.uiWidthScale.coerceIn(REAR_UI_SCALE_MIN, REAR_UI_SCALE_MAX)
                                     val startHeight = boundary.availableHeightPx *
@@ -1006,6 +1026,14 @@ private fun RearPreviewPanel(
                                         }
                                         CropEditMode.NONE -> return@detectDragGestures
                                     }
+                                    newLeft = newLeft.coerceIn(
+                                        0f,
+                                        (boundary.metrics.widthPx - newWidth).coerceAtLeast(0f),
+                                    )
+                                    newTop = newTop.coerceIn(
+                                        0f,
+                                        (boundary.metrics.heightPx - newHeight).coerceAtLeast(0f),
+                                    )
                                     val nextWidthScale = snapUiScale(newWidth / boundary.availableWidthPx)
                                     val nextHeightScale = snapUiScale(newHeight / boundary.availableHeightPx)
                                     val nextOffsetX = ((newLeft - boundary.safeLeftPx -
@@ -1067,16 +1095,22 @@ private fun RearPreviewPanel(
             value = config.uiWidthScale * 100f,
             onValueChange = { raw ->
                 val next = (raw.roundToInt() / 100f)
-                    .coerceIn(REAR_UI_SCALE_MIN, REAR_UI_SCALE_MAX)
+                    .coerceIn(REAR_UI_SCALE_MIN, fitMaxWidthScale)
                 if (next != config.uiWidthScale) {
-                    onTransformChange(config.uiOffsetX, config.uiOffsetY, next, config.uiHeightScale)
+                    val clamped = config.copy(uiWidthScale = next).clampedToScreen(boundary)
+                    onTransformChange(
+                        clamped.uiOffsetX,
+                        clamped.uiOffsetY,
+                        clamped.uiWidthScale,
+                        clamped.uiHeightScale,
+                    )
                 }
             },
             onValueChangeFinished = {},
             title = "界面宽度",
-            summary = "宽度比例，50%–150%，内容自适应重排",
+            summary = "宽度比例，50%–${(fitMaxWidthScale * 100f).roundToInt()}%，内容自适应重排",
             valueText = "${(config.uiWidthScale * 100f).roundToInt()}%",
-            valueRange = (REAR_UI_SCALE_MIN * 100f)..(REAR_UI_SCALE_MAX * 100f),
+            valueRange = (REAR_UI_SCALE_MIN * 100f)..(fitMaxWidthScale * 100f),
             startAction = {
                 SettingsIconBadge(
                     ImageVector.vectorResource(R.drawable.ic_rear_swap_horiz),
@@ -1089,16 +1123,22 @@ private fun RearPreviewPanel(
             value = config.uiHeightScale * 100f,
             onValueChange = { raw ->
                 val next = (raw.roundToInt() / 100f)
-                    .coerceIn(REAR_UI_SCALE_MIN, REAR_UI_SCALE_MAX)
+                    .coerceIn(REAR_UI_SCALE_MIN, fitMaxHeightScale)
                 if (next != config.uiHeightScale) {
-                    onTransformChange(config.uiOffsetX, config.uiOffsetY, config.uiWidthScale, next)
+                    val clamped = config.copy(uiHeightScale = next).clampedToScreen(boundary)
+                    onTransformChange(
+                        clamped.uiOffsetX,
+                        clamped.uiOffsetY,
+                        clamped.uiWidthScale,
+                        clamped.uiHeightScale,
+                    )
                 }
             },
             onValueChangeFinished = {},
             title = "界面高度",
-            summary = "高度比例，50%–150%，内容自适应重排",
+            summary = "高度比例，50%–${(fitMaxHeightScale * 100f).roundToInt()}%，内容自适应重排",
             valueText = "${(config.uiHeightScale * 100f).roundToInt()}%",
-            valueRange = (REAR_UI_SCALE_MIN * 100f)..(REAR_UI_SCALE_MAX * 100f),
+            valueRange = (REAR_UI_SCALE_MIN * 100f)..(fitMaxHeightScale * 100f),
             startAction = {
                 SettingsIconBadge(
                     ImageVector.vectorResource(R.drawable.ic_rear_line_spacing),
@@ -1114,10 +1154,19 @@ private fun RearPreviewPanel(
                 val next = (raw.roundToInt() / 100f)
                     .coerceIn(-REAR_UI_OFFSET_LIMIT, REAR_UI_OFFSET_LIMIT)
                 if (next != config.uiOffsetX) {
-                    if (next == 0f && previous != 0f) {
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    val clamped = config.copy(uiOffsetX = next).clampedToScreen(boundary)
+                    val settled = clamped.uiOffsetX
+                    if (settled != config.uiOffsetX) {
+                        if (settled == 0f && previous != 0f) {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        }
+                        onTransformChange(
+                            settled,
+                            clamped.uiOffsetY,
+                            clamped.uiWidthScale,
+                            clamped.uiHeightScale,
+                        )
                     }
-                    onTransformChange(next, config.uiOffsetY, config.uiWidthScale, config.uiHeightScale)
                 }
             },
             onValueChangeFinished = {},
@@ -1140,10 +1189,19 @@ private fun RearPreviewPanel(
                 val next = (raw.roundToInt() / 100f)
                     .coerceIn(-REAR_UI_OFFSET_LIMIT, REAR_UI_OFFSET_LIMIT)
                 if (next != config.uiOffsetY) {
-                    if (next == 0f && previous != 0f) {
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    val clamped = config.copy(uiOffsetY = next).clampedToScreen(boundary)
+                    val settled = clamped.uiOffsetY
+                    if (settled != config.uiOffsetY) {
+                        if (settled == 0f && previous != 0f) {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        }
+                        onTransformChange(
+                            clamped.uiOffsetX,
+                            settled,
+                            clamped.uiWidthScale,
+                            clamped.uiHeightScale,
+                        )
                     }
-                    onTransformChange(config.uiOffsetX, next, config.uiWidthScale, config.uiHeightScale)
                 }
             },
             onValueChangeFinished = {},

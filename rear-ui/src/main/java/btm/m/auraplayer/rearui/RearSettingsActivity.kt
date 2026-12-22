@@ -1,0 +1,1234 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+package btm.m.auraplayer.rearui
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Typeface
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.os.Bundle
+import android.util.Log
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import btm.m.auraplayer.lyrics.LyricSize
+import btm.m.auraplayer.playback.LyricTheme
+import btm.m.auraplayer.playback.PlayerTheme
+import btm.m.auraplayer.playback.PlayerWeather
+import btm.m.auraplayer.playback.TokyoSceneLandmark
+import btm.m.auraplayer.playback.TokyoSceneTime
+import btm.m.auraplayer.rear.REAR_LYRIC_OFFSET_LIMIT_MS
+import btm.m.auraplayer.rear.RearColorMode
+import btm.m.auraplayer.rear.RearLyricSpacing
+import btm.m.auraplayer.rear.RearScreenConfig
+import btm.m.auraplayer.rear.RearScreenSettings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.SmallTopAppBar
+import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TopAppBar
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.preference.ArrowPreference as MiuixArrowPreference
+import top.yukonga.miuix.kmp.preference.CheckboxPreference
+import top.yukonga.miuix.kmp.preference.SliderPreference as MiuixSliderPreference
+import top.yukonga.miuix.kmp.preference.SwitchPreference
+import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
+
+import top.yukonga.miuix.kmp.icon.symbol.AppSettings
+import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
+import top.yukonga.miuix.kmp.icon.symbol.Clear
+import top.yukonga.miuix.kmp.icon.symbol.DigitalStatistics
+import top.yukonga.miuix.kmp.icon.symbol.Location
+import top.yukonga.miuix.kmp.icon.symbol.Music1
+import top.yukonga.miuix.kmp.icon.symbol.Reset
+import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.icon.symbol.Show
+import top.yukonga.miuix.kmp.icon.symbol.Sleep
+import top.yukonga.miuix.kmp.icon.symbol.Theme
+import top.yukonga.miuix.kmp.icon.symbol.VolumeUp
+import top.yukonga.miuix.kmp.icon.symbol.WorldClock
+import top.yukonga.miuix.kmp.symbol.toImageVector
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.theme.darkColorScheme
+import top.yukonga.miuix.kmp.theme.lightColorScheme
+import top.yukonga.miuix.kmp.window.WindowDialog
+import java.io.File
+import java.text.Collator
+import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
+
+/** Launcher activity: the module's Miuix settings/main screen. */
+class RearSettingsActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent { RearSettingsScreen() }
+    }
+}
+
+private enum class SettingsPage { MAIN, AUTO_SEARCH_APPS }
+
+private val PreferencePadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+private val FrameRateCapOptions = listOf(0, 30, 45, 60, 90, 120)
+private const val MODULE_VERSION = "0.1.0"
+private const val LYRIC_OFFSET_STEP_MS = 50
+
+// The same saturated badge palette as AliveSmusic's main settings page.
+private val BadgePurple = Color(0xFF7464FC)
+private val BadgeBlue = Color(0xFF3480FC)
+private val BadgeGreen = Color(0xFF1CCC38)
+private val BadgeRed = Color(0xFFFC3430)
+private val BadgeYellow = Color(0xFFFCB810)
+private val BadgeOrange = Color(0xFFFF9500)
+private val BadgePink = Color(0xFFFF375F)
+private val BadgeIndigo = Color(0xFF5E5CE6)
+private val BadgeGray = Color(0xFF8C9CAC)
+
+private const val ALIVESMUSIC_GITHUB = "https://github.com/1989930042-pixel/AliveSmusic"
+private const val MIUIX_GITHUB = "https://github.com/compose-miuix-ui/miuix"
+private const val REAREYE_GITHUB = "https://github.com/killerprojecte/REAREye"
+
+@Composable
+private fun RearSettingsScreen() {
+    val context = LocalContext.current
+    val rearSettings = remember { RearScreenSettings(context) }
+    val moduleSettings = remember { RearModuleSettings(context) }
+    val rearConfig by rearSettings.state.collectAsState()
+    val moduleConfig by moduleSettings.state.collectAsState()
+    val dark = when (rearConfig.colorMode) {
+        RearColorMode.DARK -> true
+        RearColorMode.LIGHT -> false
+        RearColorMode.SYSTEM -> isSystemInDarkTheme()
+    }
+    var page by remember { mutableStateOf(SettingsPage.MAIN) }
+
+    BackHandler(enabled = page == SettingsPage.AUTO_SEARCH_APPS) {
+        notifySettingsChanged(context)
+        page = SettingsPage.MAIN
+    }
+
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            (view.context as? Activity)?.window?.let { window ->
+                WindowCompat.getInsetsController(window, view).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
+                }
+            }
+        }
+    }
+
+    MiuixTheme(colors = if (dark) darkColorScheme() else lightColorScheme()) {
+        when (page) {
+            SettingsPage.MAIN -> MainSettingsPage(
+                context = context,
+                rearSettings = rearSettings,
+                moduleSettings = moduleSettings,
+                rearConfig = rearConfig,
+                moduleConfig = moduleConfig,
+                dark = dark,
+                onBack = { (context as? Activity)?.finish() },
+                onOpenAutoSearchApps = { page = SettingsPage.AUTO_SEARCH_APPS },
+            )
+
+            SettingsPage.AUTO_SEARCH_APPS -> AutoSearchAppsPage(
+                context = context,
+                moduleSettings = moduleSettings,
+                moduleConfig = moduleConfig,
+                dark = dark,
+                onBack = {
+                    notifySettingsChanged(context)
+                    page = SettingsPage.MAIN
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun MainSettingsPage(
+    context: Context,
+    rearSettings: RearScreenSettings,
+    moduleSettings: RearModuleSettings,
+    rearConfig: RearScreenConfig,
+    moduleConfig: RearModuleConfig,
+    dark: Boolean,
+    onBack: () -> Unit,
+    onOpenAutoSearchApps: () -> Unit,
+) {
+    fun persistRear(transform: (RearScreenConfig) -> RearScreenConfig) {
+        rearSettings.update(transform)
+        notifySettingsChanged(context)
+    }
+
+    fun persistModule(transform: (RearModuleConfig) -> RearModuleConfig) {
+        moduleSettings.update(transform)
+        notifySettingsChanged(context)
+    }
+
+    var showLyricOptions by remember { mutableStateOf(false) }
+    var showRestartConfirm by remember { mutableStateOf(false) }
+
+    val importScope = rememberCoroutineScope()
+    val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            importScope.launch {
+                val name = importLyricFont(context, uri)
+                if (name == null) {
+                    Toast.makeText(context, "字体导入失败，请选择有效的 TTF/OTF 文件", Toast.LENGTH_SHORT).show()
+                } else {
+                    val revision = maxOf(
+                        System.currentTimeMillis(),
+                        rearSettings.current().lyricFontRevision + 1L,
+                    )
+                    persistRear { it.copy(lyricFontName = name, lyricFontRevision = revision) }
+                    Toast.makeText(context, "已导入歌词字体：$name", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    val lyricOptionsSummary = buildList {
+        if (rearConfig.showTranslation) add("显示翻译")
+        if (rearConfig.showPronunciation) add("显示发音")
+    }.ifEmpty { listOf("不显示") }.joinToString("、")
+
+    var query by remember { mutableStateOf("") }
+    var lyricOffsetDraft by remember { mutableStateOf(rearConfig.lyricOffsetMs.toFloat()) }
+    LaunchedEffect(rearConfig.lyricOffsetMs) {
+        lyricOffsetDraft = rearConfig.lyricOffsetMs.toFloat()
+    }
+    val background = settingsBackground(dark)
+    val scrollBehavior = MiuixScrollBehavior()
+
+    val showAppearance = matchesSettingsQuery(
+        query, "外观", "界面主题", "AMOLED", "纯黑", "颜色模式",
+    )
+    val showLyrics = matchesSettingsQuery(
+        query, "歌词", "字号", "大小", "行距", "翻译", "发音", "字体", "歌词主题",
+        "东京", "景色", "特效", "特殊效果", "歌词时机", "时机", "偏移", "提前", "延后",
+    )
+    val showPlayback = matchesSettingsQuery(
+        query, "播放", "交互", "显示音量控件", "音量", "左右滑动切歌", "切歌",
+    )
+    val showPerformance = matchesSettingsQuery(
+        query, "息屏", "性能", "帧率", "简化息屏显示", "显示帧率信息", "AOD",
+    )
+    val showAutoSearch = matchesSettingsQuery(
+        query, "歌词自动搜索", "自动搜索", "应用", "白名单",
+    )
+    val showService = matchesSettingsQuery(
+        query, "背屏服务", "重启背屏应用", "重启", "root", "服务",
+    )
+    val showAbout = matchesSettingsQuery(
+        query, "开源", "致谢", "AliveSmusic", "REAREye", "Miuix", "项目",
+    )
+    val anySectionVisible = showAppearance || showLyrics || showPlayback ||
+        showPerformance || showAutoSearch || showService || showAbout
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = background,
+        topBar = {
+            TopAppBar(
+                title = "AliveSrear",
+                largeTitle = "AliveSrear",
+                color = background,
+                scrollBehavior = scrollBehavior,
+                navigationIcon = { BackButton(onBack) },
+            )
+        },
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .nestedScroll(scrollBehavior.nestedScrollConnection),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            item(key = "settings_search") {
+                SettingsSearchField(query = query, onQueryChange = { query = it })
+            }
+
+            if (showAppearance) {
+                item(key = "appearance") {
+                    SettingsSection("外观") {
+                        OptionDropdownPreference(
+                            title = "界面主题",
+                            options = PlayerTheme.entries,
+                            selected = rearConfig.theme,
+                            label = ::themeLabel,
+                            icon = MiuixIcons.Symbol.Theme.toImageVector(),
+                            accent = BadgeBlue,
+                        ) { theme -> persistRear { it.copy(theme = theme) } }
+                        SettingsSwitchPreference(
+                            title = "AMOLED 纯黑背景",
+                            checked = rearConfig.amoledBlack,
+                            icon = ImageVector.vectorResource(R.drawable.ic_rear_dark_mode),
+                            accent = BadgeIndigo,
+                        ) { checked ->
+                            persistRear { it.copy(amoledBlack = checked) }
+                        }
+                        OptionDropdownPreference(
+                            title = "颜色模式",
+                            options = RearColorMode.entries,
+                            selected = rearConfig.colorMode,
+                            label = ::colorModeLabel,
+                            icon = ImageVector.vectorResource(R.drawable.ic_rear_contrast),
+                            accent = BadgeYellow,
+                        ) { mode -> persistRear { it.copy(colorMode = mode) } }
+                    }
+                }
+            }
+
+            if (showLyrics) {
+                item(key = "lyrics") {
+                    SettingsSection("歌词") {
+                        OptionDropdownPreference(
+                            title = "歌词大小",
+                            options = LyricSize.entries,
+                            selected = rearConfig.lyricSize,
+                            label = ::lyricSizeLabel,
+                            icon = ImageVector.vectorResource(R.drawable.ic_rear_format_size),
+                            accent = BadgeBlue,
+                        ) { size -> persistRear { it.copy(lyricSize = size) } }
+                        OptionDropdownPreference(
+                            title = "歌词行距",
+                            options = RearLyricSpacing.entries,
+                            selected = rearConfig.lyricSpacing,
+                            label = ::lyricSpacingLabel,
+                            icon = ImageVector.vectorResource(R.drawable.ic_rear_line_spacing),
+                            accent = BadgeGreen,
+                        ) { spacing -> persistRear { it.copy(lyricSpacing = spacing) } }
+                        MiuixSliderPreference(
+                            value = lyricOffsetDraft,
+                            onValueChange = { raw ->
+                                val snapped = (raw / LYRIC_OFFSET_STEP_MS).roundToInt() * LYRIC_OFFSET_STEP_MS
+                                lyricOffsetDraft = snapped
+                                    .coerceIn(-REAR_LYRIC_OFFSET_LIMIT_MS, REAR_LYRIC_OFFSET_LIMIT_MS)
+                                    .toFloat()
+                                // Persist on every stepped change rather than waiting for a drag-end
+                                // callback: Miuix's slider does not report taps on its track that way.
+                                if (lyricOffsetDraft.roundToInt() != rearConfig.lyricOffsetMs) {
+                                    persistRear { it.copy(lyricOffsetMs = lyricOffsetDraft.roundToInt()) }
+                                }
+                            },
+                            onValueChangeFinished = {
+                                val settled = lyricOffsetDraft.roundToInt()
+                                if (settled != rearConfig.lyricOffsetMs) {
+                                    persistRear { it.copy(lyricOffsetMs = settled) }
+                                }
+                            },
+                            title = "歌词时机调整",
+                            summary = "正值让歌词高亮延后，负值让它提前（±2000 ms）",
+                            valueText = lyricOffsetLabel(lyricOffsetDraft.roundToInt()),
+                            valueRange = -REAR_LYRIC_OFFSET_LIMIT_MS.toFloat()..REAR_LYRIC_OFFSET_LIMIT_MS.toFloat(),
+                            startAction = {
+                                SettingsIconBadge(
+                                    ImageVector.vectorResource(R.drawable.ic_rear_schedule),
+                                    BadgeOrange,
+                                )
+                            },
+                            insideMargin = PreferencePadding,
+                        )
+                        WindowDropdownPreference(
+                            title = "歌词主题",
+                            items = LyricTheme.entries.map(::lyricThemeLabel),
+                            selectedIndex = LyricTheme.entries.indexOf(rearConfig.lyricTheme).coerceAtLeast(0),
+                            showValue = true,
+                            insideMargin = PreferencePadding,
+                            startAction = {
+                                SettingsIconBadge(
+                                    ImageVector.vectorResource(R.drawable.ic_rear_palette),
+                                    BadgePurple,
+                                )
+                            },
+                            onSelectedIndexChange = { index ->
+                                LyricTheme.entries.getOrNull(index)?.let { theme ->
+                                    persistRear { it.copy(lyricTheme = theme) }
+                                }
+                            },
+                        )
+                        if (rearConfig.lyricTheme == LyricTheme.TOKYO_CITYSCAPE) {
+                            OptionDropdownPreference(
+                                title = "东京景色时段",
+                                options = TokyoSceneTime.entries,
+                                selected = rearConfig.tokyoSceneTime,
+                                label = ::tokyoTimeLabel,
+                                icon = MiuixIcons.Symbol.WorldClock.toImageVector(),
+                                accent = BadgeOrange,
+                            ) { time -> persistRear { it.copy(tokyoSceneTime = time) } }
+                            OptionDropdownPreference(
+                                title = "东京景色",
+                                options = TokyoSceneLandmark.entries,
+                                selected = rearConfig.tokyoSceneLandmark,
+                                label = ::tokyoLandmarkLabel,
+                                icon = MiuixIcons.Symbol.Location.toImageVector(),
+                                accent = BadgeGreen,
+                            ) { landmark -> persistRear { it.copy(tokyoSceneLandmark = landmark) } }
+                        }
+                        OptionDropdownPreference(
+                            title = "特殊效果",
+                            options = PlayerWeather.entries,
+                            selected = rearConfig.weather,
+                            label = ::weatherLabel,
+                            icon = ImageVector.vectorResource(R.drawable.ic_rear_auto_awesome),
+                            accent = BadgePink,
+                        ) { weather -> persistRear { it.copy(weather = weather) } }
+                        SettingsArrowPreference(
+                            title = "歌词选项",
+                            summary = lyricOptionsSummary,
+                            icon = ImageVector.vectorResource(R.drawable.ic_rear_translate),
+                            accent = BadgeIndigo,
+                        ) { showLyricOptions = true }
+                        SettingsArrowPreference(
+                            title = "歌词字体",
+                            summary = if (rearConfig.lyricFontRevision > 0) {
+                                rearConfig.lyricFontName.ifBlank { "自定义字体" }
+                            } else {
+                                "跟随歌词主题，点击导入 TTF/OTF 文件"
+                            },
+                            icon = ImageVector.vectorResource(R.drawable.ic_rear_text_format),
+                            accent = BadgeOrange,
+                        ) { fontPicker.launch(arrayOf("*/*")) }
+                        if (rearConfig.lyricFontRevision > 0) {
+                            SettingsArrowPreference(
+                                title = "恢复默认字体",
+                                icon = MiuixIcons.Symbol.Reset.toImageVector(),
+                                accent = BadgeGray,
+                            ) {
+                                persistRear { it.copy(lyricFontName = "", lyricFontRevision = 0L) }
+                                runCatching { File(context.filesDir, "lyrics_font").delete() }
+                                Toast.makeText(context, "已恢复默认歌词字体", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (showPlayback) {
+                item(key = "playback") {
+                    SettingsSection("播放与交互") {
+                        SettingsSwitchPreference(
+                            title = "显示音量控件",
+                            checked = rearConfig.showVolume,
+                            icon = MiuixIcons.Symbol.VolumeUp.toImageVector(),
+                            accent = BadgeRed,
+                        ) { checked -> persistRear { it.copy(showVolume = checked) } }
+                        SettingsSwitchPreference(
+                            title = "左右滑动切歌",
+                            checked = rearConfig.swipeTracks,
+                            icon = ImageVector.vectorResource(R.drawable.ic_rear_swap_horiz),
+                            accent = BadgeGreen,
+                        ) { checked -> persistRear { it.copy(swipeTracks = checked) } }
+                    }
+                }
+            }
+
+            if (showPerformance) {
+                item(key = "performance") {
+                    SettingsSection("息屏与性能") {
+                        SettingsSwitchPreference(
+                            title = "简化息屏显示",
+                            summary = "开启后息屏只显示封面和歌名；关闭后保持正常界面并让背屏常亮",
+                            checked = rearConfig.useAod,
+                            icon = MiuixIcons.Symbol.Sleep.toImageVector(),
+                            accent = BadgeIndigo,
+                        ) { checked -> persistRear { it.copy(useAod = checked) } }
+                        OptionDropdownPreference(
+                            title = "AOD 帧率",
+                            options = FrameRateCapOptions,
+                            selected = rearConfig.aodFrameRateCap,
+                            label = ::frameRateCapLabel,
+                            icon = ImageVector.vectorResource(R.drawable.ic_rear_speed),
+                            accent = BadgeOrange,
+                        ) { cap -> persistRear { it.copy(aodFrameRateCap = cap) } }
+                        OptionDropdownPreference(
+                            title = "亮屏帧率",
+                            options = FrameRateCapOptions,
+                            selected = rearConfig.screenOnFrameRateCap,
+                            label = ::frameRateCapLabel,
+                            icon = ImageVector.vectorResource(R.drawable.ic_rear_speed),
+                            accent = BadgeBlue,
+                        ) { cap -> persistRear { it.copy(screenOnFrameRateCap = cap) } }
+                        SettingsSwitchPreference(
+                            title = "显示帧率信息",
+                            summary = "在背屏角落显示实际绘制帧率，用于确认限制是否生效",
+                            checked = rearConfig.showFps,
+                            icon = MiuixIcons.Symbol.DigitalStatistics.toImageVector(),
+                            accent = BadgeGreen,
+                        ) { checked -> persistRear { it.copy(showFps = checked) } }
+                    }
+                }
+            }
+
+            if (showAutoSearch) {
+                item(key = "auto_search") {
+                    SettingsSection("歌词自动搜索") {
+                        SettingsSwitchPreference(
+                            title = "仅对所选应用自动搜索",
+                            summary = "关闭时自动搜索所有应用",
+                            checked = moduleConfig.autoSearchOnlySelected,
+                            icon = ImageVector.vectorResource(R.drawable.ic_rear_fact_check),
+                            accent = BadgePurple,
+                        ) { checked -> persistModule { it.copy(autoSearchOnlySelected = checked) } }
+                        SettingsArrowPreference(
+                            title = "自动搜索应用",
+                            summary = autoSearchAppsSummary(moduleConfig),
+                            icon = MiuixIcons.Symbol.AppSettings.toImageVector(),
+                            accent = BadgeBlue,
+                            onClick = onOpenAutoSearchApps,
+                        )
+                    }
+                }
+            }
+
+            if (showService) {
+                item(key = "service") {
+                    SettingsSection("背屏服务") {
+                        SettingsArrowPreference(
+                            title = "重启背屏应用",
+                            summary = "通过 root 强制重启系统背屏服务（需要授权）",
+                            icon = ImageVector.vectorResource(R.drawable.ic_rear_restart),
+                            accent = BadgeOrange,
+                        ) { showRestartConfirm = true }
+                    }
+                }
+            }
+
+            if (showAbout) {
+                item(key = "about") {
+                    SettingsSection("开源项目") {
+                        SettingsArrowPreference(
+                            title = "AliveSmusic",
+                            summary = "背屏 UI 来源（AGPL-3.0-or-later）",
+                            icon = MiuixIcons.Symbol.Music1.toImageVector(),
+                            accent = BadgePink,
+                        ) { openExternalUrl(context, ALIVESMUSIC_GITHUB) }
+                        SettingsArrowPreference(
+                            title = "REAREye",
+                            summary = "音乐白名单定位参考（GPL-3.0）",
+                            icon = MiuixIcons.Symbol.Show.toImageVector(),
+                            accent = BadgeOrange,
+                        ) { openExternalUrl(context, REAREYE_GITHUB) }
+                        SettingsArrowPreference(
+                            title = "Miuix",
+                            summary = "界面组件库（Apache-2.0）",
+                            icon = ImageVector.vectorResource(R.drawable.ic_rear_code),
+                            accent = BadgeBlue,
+                        ) { openExternalUrl(context, MIUIX_GITHUB) }
+                    }
+                }
+            }
+
+            if (!anySectionVisible) {
+                item(key = "search_empty") {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        cornerRadius = 26.dp,
+                        insideMargin = PaddingValues(0.dp),
+                        colors = CardDefaults.defaultColors(color = settingsCardColor()),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 32.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = MiuixIcons.Symbol.Search.toImageVector(),
+                                contentDescription = null,
+                                modifier = Modifier.size(34.dp),
+                                tint = MiuixTheme.colorScheme.primary,
+                            )
+                            Text(
+                                text = "未找到相关设置",
+                                style = MiuixTheme.textStyles.title3,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center,
+                            )
+                            Text(
+                                text = "换一个关键词试试，比如“歌词”“主题”或“字体”",
+                                style = MiuixTheme.textStyles.body2,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                }
+            }
+
+            item(key = "brand_footer") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp, bottom = 24.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.alives_rear_logo),
+                        contentDescription = "AliveSrear",
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(13.dp)),
+                    )
+                    Spacer(Modifier.width(11.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "AliveSrear",
+                            style = MiuixTheme.textStyles.body2,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MiuixTheme.colorScheme.onBackground,
+                        )
+                        Text(
+                            text = "版本 $MODULE_VERSION · 逐字歌词 · 全新外观",
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showRestartConfirm) {
+        RestartConfirmDialog(
+            onDismiss = { showRestartConfirm = false },
+            onConfirm = {
+                showRestartConfirm = false
+                Toast.makeText(context, "正在请求 root 权限并重启背屏…", Toast.LENGTH_SHORT).show()
+                importScope.launch {
+                    val ok = restartBackScreenWithRoot()
+                    Toast.makeText(
+                        context,
+                        if (ok) "背屏应用已重启" else "Root 重启失败，请确认已授权 root",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            },
+        )
+    }
+    if (showLyricOptions) {
+        LyricOptionsDialog(
+            showTranslation = rearConfig.showTranslation,
+            showPronunciation = rearConfig.showPronunciation,
+            onTranslationChange = { checked -> persistRear { it.copy(showTranslation = checked) } },
+            onPronunciationChange = { checked -> persistRear { it.copy(showPronunciation = checked) } },
+            onDismiss = { showLyricOptions = false },
+        )
+    }
+}
+
+@Composable
+private fun AutoSearchAppsPage(
+    context: Context,
+    moduleSettings: RearModuleSettings,
+    moduleConfig: RearModuleConfig,
+    dark: Boolean,
+    onBack: () -> Unit,
+) {
+    var apps by remember { mutableStateOf<List<AppEntry>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    val background = settingsBackground(dark)
+
+    LaunchedEffect(Unit) {
+        apps = withContext(Dispatchers.IO) { loadApps(context) }
+        loading = false
+    }
+
+    fun toggle(packageName: String) {
+        moduleSettings.update { current ->
+            val next = if (packageName in current.autoSearchApps) {
+                current.autoSearchApps - packageName
+            } else {
+                current.autoSearchApps + packageName
+            }
+            current.copy(autoSearchApps = next)
+        }
+        notifySettingsChanged(context)
+    }
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = background,
+        topBar = {
+            SmallTopAppBar(
+                title = "自动搜索应用",
+                color = background,
+                navigationIcon = { BackButton(onBack) },
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+        ) {
+            Text(
+                "勾选后，在“仅对所选应用自动搜索”开启时生效。当前已选 ${moduleConfig.autoSearchApps.size} 个。",
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            if (loading) {
+                Text(
+                    "正在读取应用…",
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(apps, key = { it.packageName }) { app ->
+                        val checked = app.packageName in moduleConfig.autoSearchApps
+                        SettingsCard {
+                            CheckboxPreference(
+                                title = app.label,
+                                summary = app.packageName,
+                                checked = checked,
+                                onCheckedChange = { toggle(app.packageName) },
+                                insideMargin = PreferencePadding,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BackButton(onClick: () -> Unit) {
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier.size(48.dp),
+    ) {
+        Icon(
+            imageVector = MiuixIcons.Symbol.ChevronBackward.toImageVector(),
+            contentDescription = "返回",
+            modifier = Modifier.size(22.dp),
+            tint = MiuixTheme.colorScheme.onBackground,
+        )
+    }
+}
+
+@Composable
+private fun settingsCardColor(): Color {
+    val dark = MiuixTheme.colorScheme.background.luminance() < 0.5f
+    return if (dark) Color(0xFF2A2A2D) else Color(0xFFFFFFFF)
+}
+
+private fun settingsBackground(dark: Boolean): Color =
+    if (dark) Color(0xFF1B1B1D) else Color(0xFFF2F2F7)
+
+private fun matchesSettingsQuery(query: String, vararg keywords: String): Boolean {
+    val q = query.trim()
+    if (q.isEmpty()) return true
+    return keywords.any { it.contains(q, ignoreCase = true) }
+}
+
+@Composable
+private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = 26.dp,
+        insideMargin = PaddingValues(0.dp),
+        colors = CardDefaults.defaultColors(color = settingsCardColor()),
+        content = content,
+    )
+}
+
+@Composable
+private fun SettingsSection(title: String, content: @Composable ColumnScope.() -> Unit) {
+    val dark = MiuixTheme.colorScheme.background.luminance() < 0.5f
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = title,
+            style = MiuixTheme.textStyles.body2,
+            fontWeight = FontWeight.SemiBold,
+            color = if (dark) Color(0xFF9898A3) else Color(0xFF6D6D78),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 12.dp, bottom = 7.dp),
+        )
+        SettingsCard(content = content)
+    }
+}
+
+/** A 29 dp rounded colour tile, modelled on AliveSmusic's main settings icons. */
+@Composable
+private fun SettingsIconBadge(icon: ImageVector, accent: Color) {
+    Box(
+        modifier = Modifier
+            .padding(end = 4.dp)
+            .size(29.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .background(accent),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+            tint = Color.White,
+        )
+    }
+}
+
+@Composable
+private fun SettingsSearchField(query: String, onQueryChange: (String) -> Unit) {
+    val dark = MiuixTheme.colorScheme.background.luminance() < 0.5f
+    val shape = RoundedCornerShape(26.dp)
+    val surface = if (dark) Color(0xFF242426) else Color(0xFFFFFFFF)
+    val stroke = if (dark) Color(0xFF3B3B3E) else Color(0xFFE2E2E8)
+    val muted = if (dark) Color(0xFF9B9BA6) else Color(0xFF797981)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .clip(shape)
+            .background(surface)
+            .border(1.dp, stroke, shape)
+            .padding(start = 16.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = MiuixIcons.Symbol.Search.toImageVector(),
+            contentDescription = null,
+            modifier = Modifier.size(21.dp),
+            tint = muted,
+        )
+        Spacer(Modifier.width(10.dp))
+        BasicTextField(
+            value = query,
+            onValueChange = onQueryChange,
+            modifier = Modifier.weight(1f),
+            singleLine = true,
+            textStyle = TextStyle(
+                color = MiuixTheme.colorScheme.onBackground,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
+            ),
+            cursorBrush = SolidColor(MiuixTheme.colorScheme.primary),
+            decorationBox = { innerTextField ->
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                    if (query.isEmpty()) {
+                        Text(
+                            text = "搜索设置项",
+                            style = MiuixTheme.textStyles.body2,
+                            color = muted,
+                        )
+                    }
+                    innerTextField()
+                }
+            },
+        )
+        if (query.isNotEmpty()) {
+            IconButton(
+                onClick = { onQueryChange("") },
+                modifier = Modifier.size(36.dp),
+            ) {
+                Icon(
+                    imageVector = MiuixIcons.Symbol.Clear.toImageVector(),
+                    contentDescription = "清除搜索",
+                    modifier = Modifier.size(19.dp),
+                    tint = muted,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSwitchPreference(
+    title: String,
+    checked: Boolean,
+    icon: ImageVector,
+    accent: Color,
+    summary: String? = null,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    SwitchPreference(
+        title = title,
+        summary = summary,
+        checked = checked,
+        insideMargin = PreferencePadding,
+        startAction = { SettingsIconBadge(icon, accent) },
+        onCheckedChange = onCheckedChange,
+    )
+}
+
+@Composable
+private fun SettingsArrowPreference(
+    title: String,
+    icon: ImageVector,
+    accent: Color,
+    summary: String? = null,
+    onClick: () -> Unit,
+) {
+    MiuixArrowPreference(
+        title = title,
+        summary = summary,
+        insideMargin = PreferencePadding,
+        startAction = { SettingsIconBadge(icon, accent) },
+        onClick = onClick,
+    )
+}
+
+@Composable
+private fun <T> OptionDropdownPreference(
+    title: String,
+    options: List<T>,
+    selected: T,
+    label: (T) -> String,
+    icon: ImageVector,
+    accent: Color,
+    onSelect: (T) -> Unit,
+) {
+    WindowDropdownPreference(
+        items = options.map(label),
+        selectedIndex = options.indexOf(selected).coerceAtLeast(0),
+        title = title,
+        insideMargin = PreferencePadding,
+        startAction = { SettingsIconBadge(icon, accent) },
+        onSelectedIndexChange = { index ->
+            options.getOrNull(index)?.let(onSelect)
+        },
+    )
+}
+
+@Composable
+private fun LyricOptionsDialog(
+    showTranslation: Boolean,
+    showPronunciation: Boolean,
+    onTranslationChange: (Boolean) -> Unit,
+    onPronunciationChange: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    WindowDialog(
+        show = true,
+        title = "歌词选项",
+        onDismissRequest = onDismiss,
+    ) {
+        Column {
+            SwitchPreference(
+                title = "显示翻译",
+                checked = showTranslation,
+                insideMargin = PreferencePadding,
+                onCheckedChange = onTranslationChange,
+            )
+            SwitchPreference(
+                title = "显示发音",
+                checked = showPronunciation,
+                insideMargin = PreferencePadding,
+                onCheckedChange = onPronunciationChange,
+            )
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 16.dp,
+                colors = ButtonDefaults.buttonColorsPrimary(),
+            ) {
+                Text("完成")
+            }
+        }
+    }
+}
+
+@Composable
+private fun RestartConfirmDialog(
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    WindowDialog(
+        show = true,
+        title = "重启背屏应用（Root）？",
+        summary = "将通过 root 强制停止并重新启动系统背屏服务；需要授予本模块 root 权限。"
+            + "正在播放的音乐不会停止；重启后如果背屏页面没有自动恢复，请重新打开背屏音乐页。",
+        onDismissRequest = onDismiss,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier.weight(1f),
+                cornerRadius = 16.dp,
+            ) {
+                Text("取消")
+            }
+            Button(
+                onClick = onConfirm,
+                modifier = Modifier.weight(1f),
+                cornerRadius = 16.dp,
+                colors = ButtonDefaults.buttonColorsPrimary(),
+            ) {
+                Text("重启")
+            }
+        }
+    }
+}
+
+private suspend fun importLyricFont(context: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
+    val displayName = runCatching {
+        context.contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }.getOrNull()?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment?.takeIf { it.isNotBlank() } ?: "自定义字体"
+    val temp = File(context.cacheDir, "lyric_font_import.tmp")
+    val ok = runCatching {
+        val input = context.contentResolver.openInputStream(uri) ?: return@runCatching false
+        input.use { source ->
+            temp.outputStream().use { target -> source.copyTo(target) }
+        }
+        if (temp.length() !in 4L..(32L * 1024 * 1024)) return@runCatching false
+        val header = ByteArray(4)
+        temp.inputStream().use { it.read(header) }
+        val tag = String(header, Charsets.ISO_8859_1)
+        val validMagic = tag == "OTTO" || tag == "ttcf" || tag == "true" || tag == "typ1" ||
+            (header[0].toInt() == 0 && header[1].toInt() == 1 && header[2].toInt() == 0 && header[3].toInt() == 0)
+        if (!validMagic) return@runCatching false
+        Typeface.createFromFile(temp)
+        temp.copyTo(File(context.filesDir, "lyrics_font"), overwrite = true)
+        true
+    }.onFailure {
+        // The caller shows the failure toast on the main thread.
+    }.getOrDefault(false)
+    temp.delete()
+    if (ok) displayName else null
+}
+
+private data class AppEntry(val label: String, val packageName: String)
+
+private fun loadApps(context: Context): List<AppEntry> {
+    val pm = context.packageManager
+    val ownPackage = context.packageName
+    val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+    val launcherPackages = runCatching {
+        pm.queryIntentActivities(launcherIntent, 0).map { it.activityInfo.packageName }.toSet()
+    }.getOrDefault(emptySet())
+    val mediaBrowserPackages = runCatching {
+        pm.queryIntentServices(Intent("android.media.browse.MediaBrowserService"), 0)
+            .map { it.serviceInfo.packageName }.toSet()
+    }.getOrDefault(emptySet())
+    val knownMusicPackages = setOf(
+        "com.netease.cloudmusic", "com.tencent.qqmusic", "com.kugou.android",
+        "com.kugou.android.lite", "cn.kuwo.player", "cn.kuwo.kwmusiccar",
+        "com.miui.player", "com.apple.android.music", "com.spotify.music",
+        "com.maxmpz.audioplayer", "com.salt.music", "com.luna.music",
+        "com.google.android.apps.youtube.music", "com.ss.android.ugc.aweme",
+        "com.wenyu.bodian", "cmccwm.mobilemusic",
+    )
+    val entries = pm.getInstalledApplications(PackageManager.GET_META_DATA).mapNotNull { info ->
+        val pkg = info.packageName
+        if (pkg == ownPackage || !info.enabled) return@mapNotNull null
+        if (pkg !in launcherPackages && pkg !in mediaBrowserPackages && pkg !in knownMusicPackages) {
+            return@mapNotNull null
+        }
+        val label = runCatching { pm.getApplicationLabel(info).toString() }.getOrDefault(pkg)
+        AppEntry(label, pkg)
+    }.distinctBy { it.packageName }
+    val collator = Collator.getInstance()
+    return entries.sortedWith { a, b -> collator.compare(a.label, b.label) }
+}
+
+private fun notifySettingsChanged(context: Context) {
+    runCatching {
+        context.contentResolver.notifyChange(Uri.parse(RearSyncContract.SETTINGS_URI), null)
+    }
+}
+
+private fun openExternalUrl(context: Context, url: String) {
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(intent) }
+        .onFailure { Toast.makeText(context, "无法打开链接", Toast.LENGTH_SHORT).show() }
+}
+
+private suspend fun restartBackScreenWithRoot(): Boolean = withContext(Dispatchers.IO) {
+    val command = "am force-stop com.xiaomi.subscreencenter; sleep 1; " +
+        "am start --user 0 --display 1 -f 0x10000000 " +
+        "-n com.xiaomi.subscreencenter/com.xiaomi.subscreencenter.SubScreenLauncher"
+    runCatching {
+        val process = ProcessBuilder("su", "-c", command)
+            .redirectErrorStream(true)
+            .start()
+        val finished = process.waitFor(60, TimeUnit.SECONDS)
+        if (!finished) {
+            process.destroy()
+            return@runCatching false
+        }
+        val output = process.inputStream.bufferedReader().use { it.readText() }
+        val exit = process.exitValue()
+        Log.i("AliveSmusicRear", "root restart exit=$exit output=$output")
+        exit == 0 && !output.contains("Error:") && !output.contains("Exception")
+    }.getOrDefault(false)
+}
+
+private fun frameRateCapLabel(cap: Int): String = if (cap <= 0) "跟随系统" else "$cap 帧"
+
+private fun lyricOffsetLabel(ms: Int): String = when {
+    ms > 0 -> "延后 ${ms} ms"
+    ms < 0 -> "提前 ${-ms} ms"
+    else -> "0 ms · 同步"
+}
+
+private fun autoSearchAppsSummary(config: RearModuleConfig): String = when {
+    !config.autoSearchOnlySelected -> "所有应用"
+    config.autoSearchApps.isEmpty() -> "未选择应用"
+    else -> "已选 ${config.autoSearchApps.size} 个应用"
+}
+
+private fun colorModeLabel(mode: RearColorMode): String = when (mode) {
+    RearColorMode.SYSTEM -> "跟随系统"
+    RearColorMode.LIGHT -> "浅色模式"
+    RearColorMode.DARK -> "深色模式"
+}
+
+private fun themeLabel(theme: PlayerTheme): String = when (theme) {
+    PlayerTheme.AURORA -> "流光"
+    PlayerTheme.AURORA_BLUR -> "流光模糊"
+    PlayerTheme.BLUR -> "模糊"
+    PlayerTheme.COLOR -> "颜色"
+    PlayerTheme.FULLSCREEN -> "全屏"
+    PlayerTheme.MATERIAL -> "Material"
+    PlayerTheme.ONE -> "One"
+}
+
+private fun lyricSizeLabel(size: LyricSize): String = when (size) {
+    LyricSize.TINY -> "超小"
+    LyricSize.EXTRA_SMALL -> "极小"
+    LyricSize.SMALL -> "小"
+    LyricSize.REGULAR -> "常规"
+    LyricSize.LARGE -> "大"
+    LyricSize.EXTRA_LARGE -> "极大"
+}
+
+private fun lyricSpacingLabel(spacing: RearLyricSpacing): String = when (spacing) {
+    RearLyricSpacing.COMPACT -> "紧凑"
+    RearLyricSpacing.NORMAL -> "标准"
+    RearLyricSpacing.RELAXED -> "宽松"
+    RearLyricSpacing.WIDE -> "极宽"
+}
+
+private fun lyricThemeLabel(theme: LyricTheme): String = when (theme) {
+    LyricTheme.BLUR -> "模糊"
+    LyricTheme.DEEP_STAR_SEA -> "深潜星海"
+    LyricTheme.AFTERGLOW_SHORE -> "余晖漫岸"
+    LyricTheme.STREAMING_SHADOWS -> "流光碎影"
+    LyricTheme.LIGHT_YEAR_DRIFT -> "光年漫溯"
+    LyricTheme.NEON_CITY -> "霓虹城市"
+    LyricTheme.WIND_LETTER -> "风起信笺"
+    LyricTheme.STAR_MOON -> "碎星揽月"
+    LyricTheme.LIME_SODA -> "青柠苏打"
+    LyricTheme.MONET_GARDEN -> "莫奈花园"
+    LyricTheme.FADED_FILM -> "褪色胶片"
+    LyricTheme.TOKYO_CITYSCAPE -> "3D 东京"
+}
+
+private fun tokyoTimeLabel(time: TokyoSceneTime): String = when (time) {
+    TokyoSceneTime.FOLLOW_SYSTEM -> "跟随系统时间"
+    TokyoSceneTime.DAWN -> "清晨"
+    TokyoSceneTime.MORNING -> "上午"
+    TokyoSceneTime.NOON -> "正午"
+    TokyoSceneTime.DUSK -> "黄昏"
+    TokyoSceneTime.NIGHT -> "夜晚"
+}
+
+private fun tokyoLandmarkLabel(landmark: TokyoSceneLandmark): String = when (landmark) {
+    TokyoSceneLandmark.CITY_WALK -> "城市漫步"
+    TokyoSceneLandmark.SHIBUYA_CROSSING -> "涩谷十字路口"
+    TokyoSceneLandmark.TOKYO_TOWER -> "东京塔"
+    TokyoSceneLandmark.SHINJUKU_NEON -> "新宿不夜街"
+    TokyoSceneLandmark.ASAKUSA_LANTERN -> "浅草仲见世"
+    TokyoSceneLandmark.ODAIBA_BAY -> "台场彩虹湾"
+}
+
+private fun weatherLabel(weather: PlayerWeather): String = when (weather) {
+    PlayerWeather.NONE -> "不显示"
+    PlayerWeather.SNOW -> "降雪"
+    PlayerWeather.RAIN -> "降雨"
+}

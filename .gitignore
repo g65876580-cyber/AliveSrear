@@ -1,0 +1,29 @@
+.gradle/
+.kotlin/
+**/build/
+.cxx/
+**/.cxx/
+local.properties
+.idea/
+*.iml
+/AGENTS.md
+/docs/
+.verification/
+server/node_modules/
+server/.runtime/
+server/*.log
+
+.env
+.env.*
+*.jks
+*.keystore
+*.hprof
+# 本机发布签名材料（keystore、凭据）不进仓库
+/signing/
+
+# 构建产物与图标设计工作区不进仓库
+/dist/
+/.icon-work/
+
+# exFAT/AppleDouble 元数据（本仓库位于移动盘）
+._*

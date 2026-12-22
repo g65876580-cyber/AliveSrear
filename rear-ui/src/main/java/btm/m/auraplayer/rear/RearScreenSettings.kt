@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+package btm.m.auraplayer.rear
+
+import android.content.Context
+import btm.m.auraplayer.lyrics.LyricSize
+import btm.m.auraplayer.playback.CoverAnimation
+import btm.m.auraplayer.playback.LyricTheme
+import btm.m.auraplayer.playback.MaterialPlayerBackground
+import btm.m.auraplayer.playback.NowPlayingConfig
+import btm.m.auraplayer.playback.PlayerTheme
+import btm.m.auraplayer.playback.PlayerWeather
+import btm.m.auraplayer.playback.TokyoSceneLandmark
+import btm.m.auraplayer.playback.TokyoSceneTime
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONObject
+
+/** The lyric clock can be nudged at most this far ahead of or behind playback. */
+const val REAR_LYRIC_OFFSET_LIMIT_MS = 2000
+
+enum class RearLyricSpacing(val multiplier: Float) {
+    COMPACT(0.60f),
+    NORMAL(0.95f),
+    RELAXED(1.30f),
+    WIDE(1.70f),
+}
+
+enum class RearColorMode {
+    SYSTEM,
+    LIGHT,
+    DARK,
+}
+
+data class RearScreenConfig(
+    val theme: PlayerTheme = PlayerTheme.AURORA,
+    val colorMode: RearColorMode = RearColorMode.SYSTEM,
+    val amoledBlack: Boolean = false,
+    val useAod: Boolean = true,
+    val aodFrameRateCap: Int = 0,
+    val screenOnFrameRateCap: Int = 0,
+    val showFps: Boolean = false,
+    val lyricFontName: String = "",
+    val lyricFontRevision: Long = 0L,
+    val showVolume: Boolean = true,
+    val swipeTracks: Boolean = true,
+    val lyricSize: LyricSize = LyricSize.EXTRA_SMALL,
+    val lyricSpacing: RearLyricSpacing = RearLyricSpacing.NORMAL,
+    /**
+     * Added to the playback clock before the lyric renderer sees it. Positive values make every
+     * line and word highlight later (歌词延后), negative values make them earlier (歌词提前).
+     */
+    val lyricOffsetMs: Int = 0,
+    val showTranslation: Boolean = true,
+    val showPronunciation: Boolean = false,
+    val weather: PlayerWeather = PlayerWeather.NONE,
+    val lyricTheme: LyricTheme = LyricTheme.BLUR,
+    val tokyoSceneTime: TokyoSceneTime = TokyoSceneTime.FOLLOW_SYSTEM,
+    val tokyoSceneLandmark: TokyoSceneLandmark = TokyoSceneLandmark.CITY_WALK,
+)
+
+data class RearScreenResolvedAppearance(
+    val theme: PlayerTheme,
+    val weather: PlayerWeather,
+    val lyricTheme: LyricTheme,
+    val tokyoSceneTime: TokyoSceneTime = TokyoSceneTime.FOLLOW_SYSTEM,
+    val tokyoSceneLandmark: TokyoSceneLandmark = TokyoSceneLandmark.CITY_WALK,
+    val blur: Int,
+    val materialBackground: MaterialPlayerBackground,
+    val materialColorMix: Int,
+    val coverAnimation: CoverAnimation,
+    val fullscreenGlass: Boolean,
+) {
+    fun toNowPlayingConfig(base: NowPlayingConfig, rear: RearScreenConfig): NowPlayingConfig =
+        base.copy(
+            theme = theme,
+            weather = weather,
+            lyricTheme = lyricTheme,
+            tokyoSceneTime = tokyoSceneTime,
+            tokyoSceneLandmark = tokyoSceneLandmark,
+            blur = blur,
+            materialBackground = materialBackground,
+            materialColorMix = materialColorMix,
+            coverAnimation = coverAnimation,
+            fullscreenGlass = fullscreenGlass,
+            showVolume = rear.showVolume,
+            swipeTracks = rear.swipeTracks,
+        )
+}
+
+fun RearScreenConfig.resolveAppearance(main: NowPlayingConfig): RearScreenResolvedAppearance {
+    // Player theme, lyric theme, weather and Tokyo scene are always chosen on this screen's own
+    // settings. Only the unexposed rendering details (blur, material mixing, cover motion, glass)
+    // keep using the main player's values as their defaults.
+    return RearScreenResolvedAppearance(
+        theme = theme,
+        weather = weather,
+        lyricTheme = lyricTheme,
+        tokyoSceneTime = tokyoSceneTime,
+        tokyoSceneLandmark = tokyoSceneLandmark,
+        blur = main.blur,
+        materialBackground = main.materialBackground,
+        materialColorMix = main.materialColorMix,
+        coverAnimation = main.coverAnimation,
+        fullscreenGlass = main.fullscreenGlass,
+    )
+}
+
+object RearScreenCodec {
+    fun encode(config: RearScreenConfig): String = JSONObject()
+        .put("theme", config.theme.name)
+        .put("colorMode", config.colorMode.name)
+        .put("amoledBlack", config.amoledBlack)
+        .put("useAod", config.useAod)
+        .put("aodFrameRateCap", config.aodFrameRateCap)
+        .put("screenOnFrameRateCap", config.screenOnFrameRateCap)
+        .put("showFps", config.showFps)
+        .put("lyricFontName", config.lyricFontName)
+        .put("lyricFontRevision", config.lyricFontRevision)
+        .put("showVolume", config.showVolume)
+        .put("swipeTracks", config.swipeTracks)
+        .put("lyricSize", config.lyricSize.name)
+        .put("lyricSpacing", config.lyricSpacing.name)
+        .put("lyricOffsetMs", config.lyricOffsetMs.coerceIn(-REAR_LYRIC_OFFSET_LIMIT_MS, REAR_LYRIC_OFFSET_LIMIT_MS))
+        .put("showTranslation", config.showTranslation)
+        .put("showPronunciation", config.showPronunciation)
+        .put("weather", config.weather.name)
+        .put("lyricTheme", config.lyricTheme.name)
+        .put("tokyoSceneTime", config.tokyoSceneTime.name)
+        .put("tokyoSceneLandmark", config.tokyoSceneLandmark.name)
+        .toString()
+
+    fun decode(raw: String?): RearScreenConfig {
+        if (raw.isNullOrBlank()) return RearScreenConfig()
+        val json = runCatching { JSONObject(raw) }.getOrNull() ?: return RearScreenConfig()
+        val defaults = RearScreenConfig()
+        return RearScreenConfig(
+            theme = json.optString("theme").let { name ->
+                PlayerTheme.entries.firstOrNull { it.name == name } ?: defaults.theme
+            },
+            colorMode = json.optString("colorMode").let { name ->
+                RearColorMode.entries.firstOrNull { it.name == name } ?: defaults.colorMode
+            },
+            amoledBlack = json.optBoolean("amoledBlack", defaults.amoledBlack),
+            useAod = json.optBoolean("useAod", defaults.useAod),
+            aodFrameRateCap = json.optInt("aodFrameRateCap", defaults.aodFrameRateCap),
+            screenOnFrameRateCap = json.optInt("screenOnFrameRateCap", defaults.screenOnFrameRateCap),
+            showFps = json.optBoolean("showFps", defaults.showFps),
+            lyricFontName = json.optString("lyricFontName", defaults.lyricFontName),
+            lyricFontRevision = json.optLong("lyricFontRevision", defaults.lyricFontRevision),
+            showVolume = json.optBoolean("showVolume", defaults.showVolume),
+            swipeTracks = json.optBoolean("swipeTracks", defaults.swipeTracks),
+            lyricSize = json.optString("lyricSize").let { name ->
+                LyricSize.entries.firstOrNull { it.name == name } ?: defaults.lyricSize
+            },
+            lyricSpacing = json.optString("lyricSpacing").let { name ->
+                RearLyricSpacing.entries.firstOrNull { it.name == name } ?: defaults.lyricSpacing
+            },
+            lyricOffsetMs = json.optInt("lyricOffsetMs", defaults.lyricOffsetMs)
+                .coerceIn(-REAR_LYRIC_OFFSET_LIMIT_MS, REAR_LYRIC_OFFSET_LIMIT_MS),
+            showTranslation = json.optBoolean("showTranslation", defaults.showTranslation),
+            showPronunciation = json.optBoolean("showPronunciation", defaults.showPronunciation),
+            weather = json.optString("weather").let { name ->
+                PlayerWeather.entries.firstOrNull { it.name == name } ?: defaults.weather
+            },
+            lyricTheme = json.optString("lyricTheme").let { name ->
+                LyricTheme.entries.firstOrNull { it.name == name } ?: defaults.lyricTheme
+            },
+            tokyoSceneTime = json.optString("tokyoSceneTime").let { name ->
+                TokyoSceneTime.entries.firstOrNull { it.name == name } ?: defaults.tokyoSceneTime
+            },
+            tokyoSceneLandmark = json.optString("tokyoSceneLandmark").let { name ->
+                TokyoSceneLandmark.entries.firstOrNull { it.name == name } ?: defaults.tokyoSceneLandmark
+            },
+        )
+    }
+}
+
+class RearScreenSettings(context: Context) {
+    private val prefs = context.getSharedPreferences("rear_screen", Context.MODE_PRIVATE)
+    private val mutable = MutableStateFlow(RearScreenCodec.decode(prefs.getString("config", null)))
+    val state: StateFlow<RearScreenConfig> = mutable.asStateFlow()
+
+    /** Snapshot access for the module's helper process without exposing Flow to its classpath. */
+    fun current(): RearScreenConfig = mutable.value
+
+    fun update(transform: (RearScreenConfig) -> RearScreenConfig) {
+        val next = transform(mutable.value)
+        mutable.value = next
+        prefs.edit().putString("config", RearScreenCodec.encode(next)).apply()
+    }
+}

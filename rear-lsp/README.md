@@ -1,0 +1,131 @@
+# AliveSrear（AliveSmusic 背屏系统播放页，独立 LSPosed 模块）
+
+独立的 LSPosed 模块，**不修改 AliveSmusic 主程序**。模块在
+`com.xiaomi.subscreencenter` 的系统音乐页 `MamlView` 上注入一套从 AliveSmusic
+背屏 UI 提取的 Compose 界面，并用当前活动 `MediaSession` 驱动它。
+
+当前为 **0.1.0**（首个公开测试版，仍在持续完善）。安装后桌面应用名、模块名、设置页顶部大标题与标签均为 **AliveSrear**，
+启动图标使用专为背屏设计的 aliveS rear 渐变标（自适应图标 + 传统密度图标）。
+
+## 功能
+
+- 覆写系统音乐页：在 `MusicControlScreenElement` 初始化后把 UI 作为 `MamlView`
+  的覆盖层挂入；验证宿主运行在背屏 `display=1`，不会挂到主屏。
+- MediaSession 桥：读取活动会话的标题、歌手、封面、时长、播放状态和进度，
+  支持播放/暂停、上一首/下一首、拖动进度；任意有 MediaSession 的应用都可作为数据源。
+- 音乐白名单：保留 AliveSmusic 的系统音乐页白名单 hook，目前固定加入
+  `btm.m.alivesmusic`。
+- 封面：支持 MediaMetadata 的 bitmap、标准 artwork URI 以及 AliveSmusic 的
+  `"artwork"` 自定义字段；HTTP/自定义封面由模块自带的 helper ContentProvider
+  取回并缩放到本地文件后交给 UI。
+- 歌词：自动搜索，模块进程联网，先通过 QQ 音乐取逐字 QRC（每个字带毫秒起止时间），
+  搜不到或取词失败时再依次回退网易云与 LRCLIB；宿主通过 `RearDataProvider`
+  获取歌词并使用 AliveSmusic 的 `LyricParse` 解析后显示。支持翻译、罗马音、
+  歌词字体导入（TTF/OTF）和恢复默认字体。
+- 逐字与逐句诚实区分：有 QRC 时间轴时逐字扫光；源只有句级 LRC 时不再按字数
+  平分时长伪造逐字进度，整句在准确的行首时间点亮。日志会输出逐字行数与字数标记，
+  可据此核对实际使用的数据源。
+- 歌词时机调整：设置页「歌词」里的滑杆可在 **-2000 ~ +2000 ms** 间以 **50 ms** 步进微调。
+  正值让高亮**延后**（歌词比人声早时调大），负值让高亮**提前**（歌词比人声晚时调小）；
+  只平移歌词时钟，播放进度条仍显示真实位置，点按歌词跳转也会自动换算回真实曲目时间。
+- 主题与播放页设置：界面主题、歌词主题、AMOLED 纯黑、颜色模式、歌词大小、
+  行距、翻译/发音、音量控件、左右滑动切歌、特殊效果等均由本设置页独立配置并实时同步；
+  不再提供“主题跟随主屏幕”开关，不会反向覆盖你在这里选的外观。
+- 「息屏显示」：开启「简化息屏显示」时，背屏进入 AOD 显示封面和歌名；
+  关闭时保持正常界面并让背屏保持点亮（耗电会增加）。
+- 「帧率限制」：AOD 和亮屏分开设置，可选跟随系统 / 30 / 45 / 60 / 90 / 120 帧。
+  只由背屏自身是否处于 AOD 决定，主屏状态不参与；由宿主进程的
+  `Choreographer` 软件跳帧实现，不修改系统显示刷新率。
+- 「显示帧率信息」：在背屏右下角显示实际绘制 FPS 和当前上限，便于验证。
+- 「重启背屏应用」：通过 root 执行 `am force-stop` 后重新启动系统背屏 launcher。
+- 设置由模块的 `RearDataProvider` 同步给背屏进程；设置变化通过
+  ContentObserver 实时应用，页面重新挂载时也会重新读取。
+- 设置页参照 AliveSmusic 主应用改版：顶部大标题为应用名「AliveSrear」、可按关键词筛选设置的
+  圆角搜索框、分组的圆角卡片、每项左侧含义对应的彩色圆角矢量图标（字号、行距、时钟、
+  调色盘、星光、翻译、滑动手势、速度表、重启等）、底部品牌区；滚动时标题栏自动收起。
+  底部保留 AliveSmusic、Miuix 和 REAREye 的 GitHub 入口。
+- 设置页使用 Miuix 原生组件：`TopAppBar` + `Scaffold`、`Card`、
+  `SliderPreference`、`WindowDropdownPreference`、`WindowDialog`、`SwitchPreference`、
+  `CheckboxPreference`；仍支持浅色/深色/跟随系统的设置页配色。
+
+## 构建
+
+Debug：
+
+```bash
+./gradlew :rear-lsp:assembleDebug
+```
+
+Release：
+
+```bash
+./gradlew :rear-lsp:assembleRelease
+```
+
+APK 位于：
+
+```text
+~/.aura-build/AliveSmusic/rear-lsp/outputs/apk/debug/rear-lsp-debug.apk
+~/.aura-build/AliveSmusic/rear-lsp/outputs/apk/release/rear-lsp-release.apk
+```
+
+本地如需输出到项目内的 `build/` 目录，可加 `-Palive.useProjectBuildDir=true`。
+GitHub Actions 会自动使用项目内 `build/`，因此 workflow 可直接读取
+`rear-lsp/build/outputs/apk/release/rear-lsp-release.apk`。
+
+### Release 签名
+
+Release 签名按 Gradle 属性 → 环境变量 → `local.properties` 的顺序读取：
+
+| Gradle 属性 | 环境变量 | local.properties | 说明 |
+| --- | --- | --- | --- |
+| `releaseStoreFile` | `KEYSTORE_FILE` | `releaseStoreFile` | keystore 路径（相对项目根目录） |
+| `releaseStorePassword` | `KEYSTORE_PASSWORD` | `releaseStorePassword` | keystore 密码 |
+| `releaseKeyAlias` | `KEY_ALIAS` | `releaseKeyAlias` | 密钥别名 |
+| `releaseKeyPassword` | `KEY_PASSWORD` | `releaseKeyPassword` | 密钥密码 |
+
+本机已生成专用发布密钥 `signing/alives-rear-release.jks`，凭据保存在被 git 忽略的
+`local.properties` 中；请务必备份 keystore 与密码，丢失后无法覆盖升级已安装版本。
+未配置签名时，Release 会回落到 debug 签名，仅适合本地直接安装验证，不要当正式发布包。
+
+GitHub Actions 的发布流程见 `.github/workflows/rear-lsp-release.yml`：在
+`rear-v*` 标签或手动触发时构建并上传 APK，标签触发时会同时创建 GitHub Release。
+使用前需在仓库 Secrets 中配置 `SIGNING_KEY_BASE64`（keystore 的 Base64）、
+`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`，取值与上面的本地签名一致。
+
+## 在设备上启用
+
+1. 安装 APK。
+2. 在 LSPosed 中启用模块，作用域只勾选 `com.xiaomi.subscreencenter`。
+3. 确认背屏设置里的「音乐服务」开关打开。
+4. 禁用其它会注入背屏音乐页的模块，避免抢占同一页面。
+5. 桌面会出现「AliveSrear」应用，图标为白底渐变的 aliveS rear 标志，打开设置页底部显示版本 0.1.0。
+   点击「重启背屏应用」会请求 root 权限并强制重启系统背屏服务；如果失败，手动重启。
+6. 使用 AliveSmusic 或其它音乐 App 播放，打开背屏系统音乐页。
+7. 在「AliveSrear」应用里可修改背屏界面、歌词、歌词时机偏移、息屏显示和帧率设置。
+8. 在「帧率限制」中设置 AOD / 亮屏帧率；打开「显示帧率信息」可在背屏右下角确认实际 FPS。
+9. 「息屏显示」中关闭「简化息屏显示」可保持正常界面；开启后在背屏 AOD 时显示简化界面。
+10. 若通知栏版本已是新版但桌面仍显示旧图标，重启桌面（或重启手机）即可刷新图标缓存。
+
+## 排查
+
+LSPosed 日志过滤 `[AliveSmusicRear]`：
+
+- `已挂接系统音乐页 display=1`：UI 覆盖层已挂载。
+- `selected session <package>`：MediaSession 桥选中了当前播放应用。
+- `lyrics loaded (<行数> lines, <逐字行数> word-timed, qq-qrc)`：已取得逐字时间轴；
+  若显示 `qq-lrc`、`netease` 或 `lrclib` 且 `word-timed` 为 0，则该曲只有句级时间。
+- `qq <id> ...: <行数> lines, <字数标记> word marks`：QQ QRC 解密解析统计。
+- `MusicControl 的 getViewManager 为空`：找到音乐元素但没拿到 MamlView。
+- `跳过主屏上的音乐页`：找到的是 display 0 的页面。
+- `创建背屏界面失败: ...`：UI 库或资源加载失败，需要完整异常。
+- `帧率目标=...` / `FPS divisor=...`：软件帧率限制收到目标并应用。
+- `root restart exit=... output=...`：模块设置页 root 重启命令的结果。
+- 完全没有 `已挂接`：确认作用域、宿主版本以及其他注入背屏音乐页的模块。
+
+## 许可与致谢
+
+- 背屏 UI 提取自 [AliveSmusic](https://github.com/1989930042-pixel/AliveSmusic)，遵循
+  AGPL-3.0-or-later。
+- 音乐白名单的定位方式参考了 [REAREye](https://github.com/killerprojecte/REAREye)（GPL-3.0）。
+- 界面组件使用 [Miuix](https://github.com/compose-miuix-ui/miuix)（Apache-2.0）。

@@ -19,7 +19,6 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -135,19 +134,14 @@ private fun CameraCutoutOverlay(metrics: RearPreviewMetrics) {
             val top = rect.top * scaleY
             val width = (rect.right - rect.left) * scaleX
             val height = (rect.bottom - rect.top) * scaleY
-            drawRoundRect(
-                color = Color.Black.copy(alpha = 0.74f),
+            // Plain translucent rectangle: no lens artwork and no rounded corners. The
+            // cutout edge is the real non-display boundary, and content under it stays
+            // visible only through this preview mask.
+            drawRect(
+                color = Color.Black.copy(alpha = 0.65f),
                 topLeft = Offset(left, top),
                 size = Size(width, height),
-                cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx()),
             )
-            // A simple hint that this is the physical camera area rather than empty padding.
-            val cx = left + width / 2f
-            val cy = top + height / 2f
-            val radius = (minOf(width, height) * 0.16f).coerceIn(4.dp.toPx(), 18.dp.toPx())
-            drawCircle(color = Color.White.copy(alpha = 0.10f), radius = radius * 1.35f, center = Offset(cx, cy))
-            drawCircle(color = Color(0xFF1A1A1E), radius = radius, center = Offset(cx, cy))
-            drawCircle(color = Color.White.copy(alpha = 0.18f), radius = radius * 0.35f, center = Offset(cx, cy))
         }
     }
 }

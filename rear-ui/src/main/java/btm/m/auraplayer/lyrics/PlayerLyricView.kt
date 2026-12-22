@@ -694,7 +694,7 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
             val rowDepthZ = emphasis[i] * 1.15f - focusDistance.coerceAtMost(4) * 0.24f
             val spatialRowDx = if (spatialActive) spatialTiltX * 10.5f * d * rowDepthZ * spatialMix else 0f
             val spatialRowDy = if (spatialActive) spatialTiltY * 7.5f * d * rowDepthZ * spatialMix else 0f
-            val baseRowX = horizontalInsetDp * d + staggerX + entryVectorX + swayX + arcX + walkShuttleX + spatialRowDx
+            val rawBaseRowX = horizontalInsetDp * d + staggerX + entryVectorX + swayX + arcX + walkShuttleX + spatialRowDx
             val baseRowY = y + buoyancyY + walkFootBobY + spatialRowDy
             val contentStartX = if (row.line.opposite) (row.main.width - row.contentWidth).coerceAtLeast(0f) else 0f
             val contentEndX = contentStartX + row.contentWidth
@@ -704,6 +704,32 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
                 row.contentWidth * staggerRatio
             }
             val localPivotY = row.height * 0.5f
+            val rowTiltDeg = if (pvWeight > 0f) pvTiltDegFor(i) * pvWeight else 0f
+            val spatialHeroPop = if (spatialEnabled) 1f + 0.03f * emphasis[i] * spatialMix else 1f
+            var rowScale = scales[i] * walkZoomScale *
+                (1f + (themeSpec.heroScale - 1f) * emphasis[i] * pvWeight) * spatialHeroPop
+
+            // Keep every effect row inside the UI viewport. A theme can scale, slide or stagger
+            // the active line; without this fit the first/last glyph gets cut by the viewport
+            // edge (and the same happens in many lyric themes). Shrink only if necessary, then
+            // clamp the horizontal translation so the outermost glyph stays in bounds.
+            val effectMargin = max(horizontalInsetDp * d, 4f * d)
+            val leftLimit = effectMargin
+            val rightLimit = width - effectMargin
+            val available = (rightLimit - leftLimit).coerceAtLeast(1f)
+            val scaledLeft = localPivotX + (contentStartX - localPivotX) * rowScale
+            val scaledRight = localPivotX + (contentEndX - localPivotX) * rowScale
+            val scaledWidth = (scaledRight - scaledLeft).coerceAtLeast(1f)
+            if (scaledWidth > available) rowScale *= available / scaledWidth
+            val fittedLeft = localPivotX + (contentStartX - localPivotX) * rowScale
+            val fittedRight = localPivotX + (contentEndX - localPivotX) * rowScale
+            val minBaseRowX = leftLimit - fittedLeft
+            val maxBaseRowX = rightLimit - fittedRight
+            val baseRowX = if (minBaseRowX <= maxBaseRowX) {
+                rawBaseRowX.coerceIn(minBaseRowX, maxBaseRowX)
+            } else {
+                minBaseRowX
+            }
 
             if (themeSpec.pvEffect == LyricPvEffect.CONSTELLATION && pvWeight > 0.05f) {
                 val starX = (baseRowX + contentStartX + row.contentWidth * (if (i % 2 == 0) 0f else 1f)).coerceIn(8f * d, width - 8f * d)
@@ -728,9 +754,6 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
                 drawPvVerticalCalligraphyStrip(canvas, row, baseRowY + stripShiftY, emphasis[i] * pvWeight * alpha, unit, stripShiftX)
             }
 
-            val rowTiltDeg = if (pvWeight > 0f) pvTiltDegFor(i) * pvWeight else 0f
-            val spatialHeroPop = if (spatialEnabled) 1f + 0.03f * emphasis[i] * spatialMix else 1f
-            val rowScale = scales[i] * walkZoomScale * (1f + (themeSpec.heroScale - 1f) * emphasis[i] * pvWeight) * spatialHeroPop
             val save = canvas.save()
             canvas.translate(baseRowX, baseRowY)
             canvas.scale(rowScale, rowScale, localPivotX, localPivotY)

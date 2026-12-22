@@ -21,7 +21,7 @@ const val REAR_LYRIC_OFFSET_LIMIT_MS = 2000
 
 /** Free-position bounds for the rear-screen foreground UI. Offsets are fractions of the screen. */
 const val REAR_UI_SCALE_MIN = 0.5f
-const val REAR_UI_SCALE_MAX = 1.5f
+const val REAR_UI_SCALE_MAX = 4f
 const val REAR_UI_OFFSET_LIMIT = 0.75f
 
 enum class RearLyricSpacing(val multiplier: Float) {

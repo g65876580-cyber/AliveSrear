@@ -62,10 +62,10 @@ data class RearScreenConfig(
     val lyricTheme: LyricTheme = LyricTheme.BLUR,
     val tokyoSceneTime: TokyoSceneTime = TokyoSceneTime.FOLLOW_SYSTEM,
     val tokyoSceneLandmark: TokyoSceneLandmark = TokyoSceneLandmark.CITY_WALK,
-    /** Foreground UI horizontal scale, clamped to 0.5..1.5. 1.0 is the stock layout. */
-    val uiScaleX: Float = 1f,
-    /** Foreground UI vertical scale, clamped to 0.5..1.5. 1.0 is the stock layout. */
-    val uiScaleY: Float = 1f,
+    /** Foreground UI viewport width as a fraction of the available safe width, clamped to 0.5..1.5. */
+    val uiWidthScale: Float = 1f,
+    /** Foreground UI viewport height as a fraction of the available safe height, clamped to 0.5..1.5. */
+    val uiHeightScale: Float = 1f,
     /** Foreground UI horizontal offset as a fraction of screen width, clamped to ±0.75. */
     val uiOffsetX: Float = 0f,
     /** Foreground UI vertical offset as a fraction of screen height, clamped to ±0.75. */
@@ -141,8 +141,8 @@ object RearScreenCodec {
         .put("lyricTheme", config.lyricTheme.name)
         .put("tokyoSceneTime", config.tokyoSceneTime.name)
         .put("tokyoSceneLandmark", config.tokyoSceneLandmark.name)
-        .put("uiScaleX", config.uiScaleX.coerceIn(REAR_UI_SCALE_MIN, REAR_UI_SCALE_MAX))
-        .put("uiScaleY", config.uiScaleY.coerceIn(REAR_UI_SCALE_MIN, REAR_UI_SCALE_MAX))
+        .put("uiWidthScale", config.uiWidthScale.coerceIn(REAR_UI_SCALE_MIN, REAR_UI_SCALE_MAX))
+        .put("uiHeightScale", config.uiHeightScale.coerceIn(REAR_UI_SCALE_MIN, REAR_UI_SCALE_MAX))
         .put("uiOffsetX", config.uiOffsetX.coerceIn(-REAR_UI_OFFSET_LIMIT, REAR_UI_OFFSET_LIMIT))
         .put("uiOffsetY", config.uiOffsetY.coerceIn(-REAR_UI_OFFSET_LIMIT, REAR_UI_OFFSET_LIMIT))
         .toString()
@@ -156,10 +156,12 @@ object RearScreenCodec {
                 .takeIf { it.isFinite() }
                 ?.coerceIn(min, max)
                 ?: fallback
-        // Older test builds stored one uniform uiScale; keep reading it as the migration path.
-        val legacyScale = floatValue("uiScale", defaults.uiScaleX, REAR_UI_SCALE_MIN, REAR_UI_SCALE_MAX)
-        val scaleX = floatValue("uiScaleX", legacyScale, REAR_UI_SCALE_MIN, REAR_UI_SCALE_MAX)
-        val scaleY = floatValue("uiScaleY", legacyScale, REAR_UI_SCALE_MIN, REAR_UI_SCALE_MAX)
+        // Migration path for the earlier test builds: uniform uiScale, then uiScaleX/uiScaleY.
+        val legacyUniform = floatValue("uiScale", defaults.uiWidthScale, REAR_UI_SCALE_MIN, REAR_UI_SCALE_MAX)
+        val legacyWidth = floatValue("uiScaleX", legacyUniform, REAR_UI_SCALE_MIN, REAR_UI_SCALE_MAX)
+        val legacyHeight = floatValue("uiScaleY", legacyUniform, REAR_UI_SCALE_MIN, REAR_UI_SCALE_MAX)
+        val widthScale = floatValue("uiWidthScale", legacyWidth, REAR_UI_SCALE_MIN, REAR_UI_SCALE_MAX)
+        val heightScale = floatValue("uiHeightScale", legacyHeight, REAR_UI_SCALE_MIN, REAR_UI_SCALE_MAX)
         val offsetX = floatValue("uiOffsetX", defaults.uiOffsetX, -REAR_UI_OFFSET_LIMIT, REAR_UI_OFFSET_LIMIT)
         val offsetY = floatValue("uiOffsetY", defaults.uiOffsetY, -REAR_UI_OFFSET_LIMIT, REAR_UI_OFFSET_LIMIT)
         return RearScreenConfig(
@@ -200,8 +202,8 @@ object RearScreenCodec {
             tokyoSceneLandmark = json.optString("tokyoSceneLandmark").let { name ->
                 TokyoSceneLandmark.entries.firstOrNull { it.name == name } ?: defaults.tokyoSceneLandmark
             },
-            uiScaleX = scaleX,
-            uiScaleY = scaleY,
+            uiWidthScale = widthScale,
+            uiHeightScale = heightScale,
             uiOffsetX = offsetX,
             uiOffsetY = offsetY,
         )

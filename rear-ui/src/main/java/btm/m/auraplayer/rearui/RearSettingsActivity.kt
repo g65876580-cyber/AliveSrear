@@ -340,8 +340,8 @@ private fun MainSettingsPage(
                                     it.copy(
                                         uiOffsetX = offsetX,
                                         uiOffsetY = offsetY,
-                                        uiScaleX = scaleX,
-                                        uiScaleY = scaleY,
+                                        uiWidthScale = scaleX,
+                                        uiHeightScale = scaleY,
                                     )
                                 }
                             },
@@ -897,12 +897,12 @@ private fun RearPreviewPanel(
                             val current = latestConfig.value
                             val nextX = snapUiOffset(current.uiOffsetX + pan.x / size.width)
                             val nextY = snapUiOffset(current.uiOffsetY + pan.y / size.height)
-                            val nextScaleX = snapUiScale(current.uiScaleX * zoom)
-                            val nextScaleY = snapUiScale(current.uiScaleY * zoom)
+                            val nextScaleX = snapUiScale(current.uiWidthScale * zoom)
+                            val nextScaleY = snapUiScale(current.uiHeightScale * zoom)
                             if (nextX != current.uiOffsetX ||
                                 nextY != current.uiOffsetY ||
-                                nextScaleX != current.uiScaleX ||
-                                nextScaleY != current.uiScaleY
+                                nextScaleX != current.uiWidthScale ||
+                                nextScaleY != current.uiHeightScale
                             ) {
                                 latestTransform.value(nextX, nextY, nextScaleX, nextScaleY)
                             }
@@ -929,25 +929,25 @@ private fun RearPreviewPanel(
             }
         }
         Text(
-            text = "在预览上拖动移动；双指可等比缩放，或用下方滑杆分别调整宽度和高度；半透明黑色区域是摄像头遮挡区，界面可以继续延伸到它下面。",
+            text = "在预览上拖动移动；双指可等比调整界面宽高，或用下方滑杆分别设置宽度和高度（内容会自适应重排）；半透明黑色区域是摄像头遮挡区。",
             style = MiuixTheme.textStyles.footnote1,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
         )
 
         MiuixSliderPreference(
-            value = config.uiScaleX * 100f,
+            value = config.uiWidthScale * 100f,
             onValueChange = { raw ->
                 val next = (raw.roundToInt() / 100f)
                     .coerceIn(REAR_UI_SCALE_MIN, REAR_UI_SCALE_MAX)
-                if (next != config.uiScaleX) {
-                    onTransformChange(config.uiOffsetX, config.uiOffsetY, next, config.uiScaleY)
+                if (next != config.uiWidthScale) {
+                    onTransformChange(config.uiOffsetX, config.uiOffsetY, next, config.uiHeightScale)
                 }
             },
             onValueChangeFinished = {},
             title = "界面宽度",
-            summary = "横向拉伸，50%–150%",
-            valueText = "${(config.uiScaleX * 100f).roundToInt()}%",
+            summary = "宽度比例，50%–150%，内容自适应重排",
+            valueText = "${(config.uiWidthScale * 100f).roundToInt()}%",
             valueRange = (REAR_UI_SCALE_MIN * 100f)..(REAR_UI_SCALE_MAX * 100f),
             startAction = {
                 SettingsIconBadge(
@@ -958,18 +958,18 @@ private fun RearPreviewPanel(
             insideMargin = PreferencePadding,
         )
         MiuixSliderPreference(
-            value = config.uiScaleY * 100f,
+            value = config.uiHeightScale * 100f,
             onValueChange = { raw ->
                 val next = (raw.roundToInt() / 100f)
                     .coerceIn(REAR_UI_SCALE_MIN, REAR_UI_SCALE_MAX)
-                if (next != config.uiScaleY) {
-                    onTransformChange(config.uiOffsetX, config.uiOffsetY, config.uiScaleX, next)
+                if (next != config.uiHeightScale) {
+                    onTransformChange(config.uiOffsetX, config.uiOffsetY, config.uiWidthScale, next)
                 }
             },
             onValueChangeFinished = {},
             title = "界面高度",
-            summary = "纵向拉伸，50%–150%",
-            valueText = "${(config.uiScaleY * 100f).roundToInt()}%",
+            summary = "高度比例，50%–150%，内容自适应重排",
+            valueText = "${(config.uiHeightScale * 100f).roundToInt()}%",
             valueRange = (REAR_UI_SCALE_MIN * 100f)..(REAR_UI_SCALE_MAX * 100f),
             startAction = {
                 SettingsIconBadge(
@@ -985,7 +985,7 @@ private fun RearPreviewPanel(
                 val next = (raw.roundToInt() / 100f)
                     .coerceIn(-REAR_UI_OFFSET_LIMIT, REAR_UI_OFFSET_LIMIT)
                 if (next != config.uiOffsetX) {
-                    onTransformChange(next, config.uiOffsetY, config.uiScaleX, config.uiScaleY)
+                    onTransformChange(next, config.uiOffsetY, config.uiWidthScale, config.uiHeightScale)
                 }
             },
             onValueChangeFinished = {},
@@ -1007,7 +1007,7 @@ private fun RearPreviewPanel(
                 val next = (raw.roundToInt() / 100f)
                     .coerceIn(-REAR_UI_OFFSET_LIMIT, REAR_UI_OFFSET_LIMIT)
                 if (next != config.uiOffsetY) {
-                    onTransformChange(config.uiOffsetX, next, config.uiScaleX, config.uiScaleY)
+                    onTransformChange(config.uiOffsetX, next, config.uiWidthScale, config.uiHeightScale)
                 }
             },
             onValueChangeFinished = {},

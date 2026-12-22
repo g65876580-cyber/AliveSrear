@@ -31,6 +31,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -62,13 +64,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -262,19 +264,29 @@ fun RearPlayerScreen(
         }
 
         BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxSize()
-                // The settings preview and the real rear screen both apply these free-placement
-                // values. Move/scale the foreground UI only; the wallpaper stays edge-to-edge.
-                .graphicsLayer {
-                    scaleX = rearConfig.uiScaleX.coerceIn(0.5f, 1.5f)
-                    scaleY = rearConfig.uiScaleY.coerceIn(0.5f, 1.5f)
-                    translationX = size.width * rearConfig.uiOffsetX.coerceIn(-0.75f, 0.75f)
-                    translationY = size.height * rearConfig.uiOffsetY.coerceIn(-0.75f, 0.75f)
-                    transformOrigin = TransformOrigin.Center
-                }
-                .padding(safeInsets),
+            modifier = Modifier.fillMaxSize(),
         ) {
+            val layoutDirection = LocalLayoutDirection.current
+            val safeStart = safeInsets.calculateStartPadding(layoutDirection)
+            val safeEnd = safeInsets.calculateEndPadding(layoutDirection)
+            val safeTop = safeInsets.calculateTopPadding()
+            val safeBottom = safeInsets.calculateBottomPadding()
+            val availableWidth = (maxWidth - safeStart - safeEnd).coerceAtLeast(0.dp)
+            val availableHeight = (maxHeight - safeTop - safeBottom).coerceAtLeast(0.dp)
+            // Resize the actual layout viewport. The content reflows inside these constraints;
+            // it is never stretched with a scale transform. Offsets remain fractions of the
+            // full panel so dragging still follows the finger.
+            val viewportWidth = availableWidth * rearConfig.uiWidthScale.coerceIn(0.5f, 1.5f)
+            val viewportHeight = availableHeight * rearConfig.uiHeightScale.coerceIn(0.5f, 1.5f)
+            val viewportX = safeStart + (availableWidth - viewportWidth) / 2f +
+                maxWidth * rearConfig.uiOffsetX.coerceIn(-0.75f, 0.75f)
+            val viewportY = safeTop + (availableHeight - viewportHeight) / 2f +
+                maxHeight * rearConfig.uiOffsetY.coerceIn(-0.75f, 0.75f)
+            BoxWithConstraints(
+                modifier = Modifier
+                    .offset(x = viewportX, y = viewportY)
+                    .size(width = viewportWidth, height = viewportHeight),
+            ) {
             if (song == null) {
                 RearEmptyState(ink = ink, subInk = subInk)
             } else {
@@ -848,6 +860,7 @@ fun RearPlayerScreen(
             }
             }
 
+        }
         }
     }
 }

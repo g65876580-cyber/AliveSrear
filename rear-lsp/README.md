@@ -44,13 +44,6 @@
 - 「重启背屏应用」：通过 root 执行 `am force-stop` 后重新启动系统背屏 launcher。
 - 设置由模块的 `RearDataProvider` 同步给背屏进程；设置变化通过
   ContentObserver 实时应用，页面重新挂载时也会重新读取。
-- 设置页参照 AliveSmusic 主应用改版：顶部大标题为应用名「AliveSrear」、可按关键词筛选设置的
-  圆角搜索框、分组的圆角卡片、每项左侧含义对应的彩色圆角矢量图标（字号、行距、时钟、
-  调色盘、星光、翻译、滑动手势、速度表、重启等）、底部品牌区；滚动时标题栏自动收起。
-  底部保留 AliveSmusic、Miuix 和 REAREye 的 GitHub 入口。
-- 设置页使用 Miuix 原生组件：`TopAppBar` + `Scaffold`、`Card`、
-  `SliderPreference`、`WindowDropdownPreference`、`WindowDialog`、`SwitchPreference`、
-  `CheckboxPreference`；仍支持浅色/深色/跟随系统的设置页配色。
 
 ## 构建
 
@@ -103,13 +96,12 @@ GitHub Actions 的发布流程见 `.github/workflows/rear-lsp-release.yml`：在
 2. 在 LSPosed 中启用模块，作用域只勾选 `com.xiaomi.subscreencenter`。
 3. 确认背屏设置里的「音乐服务」开关打开。
 4. 禁用其它会注入背屏音乐页的模块，避免抢占同一页面。
-5. 桌面会出现「AliveSrear」应用，图标为白底渐变的 aliveS rear 标志，打开设置页底部显示版本 0.1.0。
+5. 桌面会出现「AliveSrear」应用，打开设置页底部显示版本 0.1.0。
    点击「重启背屏应用」会请求 root 权限并强制重启系统背屏服务；如果失败，手动重启。
 6. 使用 AliveSmusic 或其它音乐 App 播放，打开背屏系统音乐页。
 7. 在「AliveSrear」应用里可修改背屏界面、歌词、歌词时机偏移、息屏显示和帧率设置。
 8. 在「帧率限制」中设置 AOD / 亮屏帧率；打开「显示帧率信息」可在背屏右下角确认实际 FPS。
 9. 「息屏显示」中关闭「简化息屏显示」可保持正常界面；开启后在背屏 AOD 时显示简化界面。
-10. 若通知栏版本已是新版但桌面仍显示旧图标，重启桌面（或重启手机）即可刷新图标缓存。
 
 ## 排查
 

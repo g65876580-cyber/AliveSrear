@@ -12,7 +12,8 @@
   <a href="https://github.com/g65876580-cyber/AliveSrear/releases">下载</a> ·
   <a href="https://github.com/g65876580-cyber/AliveSrear/issues">问题反馈</a> ·
   <a href="rear-lsp/README.md">模块文档</a> ·
-  <a href="rear-lsp/RELEASE_NOTES.md">更新说明</a>
+  <a href="rear-lsp/RELEASE_NOTES.md">更新说明</a> ·
+  <a href="TODO.md">待办</a>
 </p>
 
 <p align="center">

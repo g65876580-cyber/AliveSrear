@@ -20,11 +20,13 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import btm.m.auraplayer.AuraApplication
 import btm.m.auraplayer.AuraViewModel
@@ -35,11 +37,14 @@ import btm.m.auraplayer.rear.RearCutoutRect
 import btm.m.auraplayer.rear.RearSafeInsetsPx
 import btm.m.auraplayer.rear.RearScreenConfig
 import btm.m.auraplayer.rear.RearScreenDevice
+import kotlin.math.roundToInt
 
 internal enum class RearUiPreviewMode { CONTROL, LYRICS, AOD }
 
 /** Forces the shared player composable into a preview state without touching host state. */
 internal val LocalRearUiPreviewMode = compositionLocalOf<RearUiPreviewMode?> { null }
+
+private const val CAMERA_MASK_RIGHT_TRIM_PX = 8
 
 private val PreviewSampleTitles = listOf(
     "把喜欢的背屏，装进口袋",
@@ -132,11 +137,15 @@ private fun CameraCutoutOverlay(metrics: RearPreviewMetrics) {
         metrics.cutoutRects.forEach { rect ->
             val left = rect.left * scaleX
             val top = rect.top * scaleY
-            val width = (rect.right - rect.left) * scaleX
+            // The system cutout rect is slightly wider than the physical camera island
+            // on the supported Xiaomi back panel; trim the right edge so the preview
+            // mask ends where the visible camera module ends.
+            val maskRight = (rect.right - CAMERA_MASK_RIGHT_TRIM_PX).coerceAtLeast(rect.left)
+            val width = (maskRight - rect.left) * scaleX
             val height = (rect.bottom - rect.top) * scaleY
             // Plain translucent rectangle: no lens artwork and no rounded corners. The
-            // cutout edge is the real non-display boundary, and content under it stays
-            // visible only through this preview mask.
+            // trimmed right edge is the visible non-display boundary; content under it
+            // stays visible only through this preview mask.
             drawRect(
                 color = Color.Black.copy(alpha = 0.65f),
                 topLeft = Offset(left, top),
@@ -279,4 +288,62 @@ internal object RearPreviewMetricsResolver {
             densityDpi = fallback.densityDpi,
         )
     }
+}
+
+
+/** Shared geometry for the preview and its crop-style boundary editor. */
+internal data class RearPreviewBoundary(
+    val metrics: RearPreviewMetrics,
+    val safeLeftPx: Int,
+    val safeTopPx: Int,
+    val safeRightPx: Int,
+    val safeBottomPx: Int,
+) {
+    val availableWidthPx: Int
+        get() = (metrics.widthPx - safeLeftPx - safeRightPx).coerceAtLeast(1)
+    val availableHeightPx: Int
+        get() = (metrics.heightPx - safeTopPx - safeBottomPx).coerceAtLeast(1)
+
+    fun viewportRectPx(config: RearScreenConfig, previewSize: IntSize): Rect? {
+        if (previewSize.width <= 0 || previewSize.height <= 0) return null
+        val width = availableWidthPx * config.uiWidthScale.coerceIn(0.5f, 1.5f)
+        val height = availableHeightPx * config.uiHeightScale.coerceIn(0.5f, 1.5f)
+        val left = safeLeftPx + (availableWidthPx - width) / 2f +
+            metrics.widthPx * config.uiOffsetX.coerceIn(-0.75f, 0.75f)
+        val top = safeTopPx + (availableHeightPx - height) / 2f +
+            metrics.heightPx * config.uiOffsetY.coerceIn(-0.75f, 0.75f)
+        val scaleX = previewSize.width.toFloat() / metrics.widthPx.coerceAtLeast(1)
+        val scaleY = previewSize.height.toFloat() / metrics.heightPx.coerceAtLeast(1)
+        return Rect(
+            left = left * scaleX,
+            top = top * scaleY,
+            right = (left + width) * scaleX,
+            bottom = (top + height) * scaleY,
+        )
+    }
+}
+
+internal fun RearPreviewMetrics.boundary(): RearPreviewBoundary {
+    val extra = (10f * density).roundToInt()
+    val insets = if (hasCutout) {
+        RearScreenDevice.computeSafeInsetsPx(
+            screenWidthPx = widthPx,
+            screenHeightPx = heightPx,
+            safeLeft = safeLeftPx,
+            safeTop = safeTopPx,
+            safeRight = safeRightPx,
+            safeBottom = safeBottomPx,
+            boundingRects = cutoutRects,
+            extraMarginPx = extra,
+        )
+    } else {
+        RearSafeInsetsPx(extra, extra, extra, extra)
+    }
+    return RearPreviewBoundary(
+        metrics = this,
+        safeLeftPx = insets.left,
+        safeTopPx = insets.top,
+        safeRightPx = insets.right,
+        safeBottomPx = insets.bottom,
+    )
 }

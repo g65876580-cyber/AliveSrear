@@ -18,11 +18,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -54,9 +55,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
@@ -92,7 +97,9 @@ import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
@@ -128,6 +135,7 @@ import top.yukonga.miuix.kmp.window.WindowDialog
 import java.io.File
 import java.text.Collator
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** Launcher activity: the module's Miuix settings/main screen. */
@@ -400,7 +408,7 @@ private fun MainSettingsPage(
                             icon = ImageVector.vectorResource(R.drawable.ic_rear_line_spacing),
                             accent = BadgeGreen,
                         ) { spacing -> persistRear { it.copy(lyricSpacing = spacing) } }
-                        MiuixSliderPreference(
+                        ZeroTickSliderPreference(
                             value = lyricOffsetDraft,
                             onValueChange = { raw ->
                                 val previous = lyricOffsetDraft.roundToInt()
@@ -866,10 +874,25 @@ private fun RearPreviewPanel(
     config: RearScreenConfig,
     onTransformChange: (Float, Float, Float, Float) -> Unit,
 ) {
+    val context = LocalContext.current
+    val view = LocalView.current
     var mode by remember { mutableStateOf(RearUiPreviewMode.CONTROL) }
     val latestConfig = rememberUpdatedState(config)
     val latestTransform = rememberUpdatedState(onTransformChange)
     val previewSize = remember { mutableStateOf(IntSize.Zero) }
+    val metrics = remember(context) { RearPreviewMetricsResolver.resolve(context) }
+    val boundary = remember(metrics) { metrics.boundary() }
+    val frame = remember(
+        boundary,
+        config.uiWidthScale,
+        config.uiHeightScale,
+        config.uiOffsetX,
+        config.uiOffsetY,
+        previewSize.value,
+    ) {
+        boundary.viewportRectPx(config, previewSize.value)
+    }
+    val latestFrame = rememberUpdatedState(frame)
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Box(
@@ -885,30 +908,135 @@ private fun RearPreviewPanel(
                 mode = mode,
                 modifier = Modifier.fillMaxWidth(),
             )
-            // The preview doubles as the placement editor: drag to move, pinch to resize both axes.
-            // It deliberately consumes touches so the sample player's buttons never act.
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .pointerInput(Unit) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            val size = previewSize.value
-                            if (size.width <= 0 || size.height <= 0) return@detectTransformGestures
-                            val current = latestConfig.value
-                            val nextX = snapUiOffset(current.uiOffsetX + pan.x / size.width)
-                            val nextY = snapUiOffset(current.uiOffsetY + pan.y / size.height)
-                            val nextScaleX = snapUiScale(current.uiWidthScale * zoom)
-                            val nextScaleY = snapUiScale(current.uiHeightScale * zoom)
-                            if (nextX != current.uiOffsetX ||
-                                nextY != current.uiOffsetY ||
-                                nextScaleX != current.uiWidthScale ||
-                                nextScaleY != current.uiHeightScale
-                            ) {
-                                latestTransform.value(nextX, nextY, nextScaleX, nextScaleY)
-                            }
-                        }
-                    },
-            )
+            if (frame != null) {
+                CropFrameOverlay(frame = frame, modifier = Modifier.matchParentSize())
+                // Crop-style editor: drag inside to move, drag an edge or corner handle to resize.
+                // It deliberately consumes touches so the sample player's buttons never act.
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .pointerInput(Unit) {
+                            val hitRadius = 18.dp.toPx()
+                            var editMode = CropEditMode.NONE
+                            var startConfig: RearScreenConfig? = null
+                            var dragTotal = Offset.Zero
+                            detectDragGestures(
+                                onDragStart = { start ->
+                                    val f = latestFrame.value
+                                    startConfig = latestConfig.value
+                                    dragTotal = Offset.Zero
+                                    editMode = if (f == null) {
+                                        CropEditMode.NONE
+                                    } else {
+                                        cropModeAt(start, f, hitRadius)
+                                    }
+                                },
+                                onDrag = { _, dragAmount ->
+                                    val startCfg = startConfig ?: return@detectDragGestures
+                                    if (editMode == CropEditMode.NONE) return@detectDragGestures
+                                    dragTotal += dragAmount
+                                    val size = previewSize.value
+                                    if (size.width <= 0 || size.height <= 0) {
+                                        return@detectDragGestures
+                                    }
+                                    val scaleX = boundary.metrics.widthPx.toFloat() / size.width
+                                    val scaleY = boundary.metrics.heightPx.toFloat() / size.height
+                                    val dx = dragTotal.x * scaleX
+                                    val dy = dragTotal.y * scaleY
+
+                                    val minWidth = boundary.availableWidthPx * REAR_UI_SCALE_MIN
+                                    val maxWidth = boundary.availableWidthPx * REAR_UI_SCALE_MAX
+                                    val minHeight = boundary.availableHeightPx * REAR_UI_SCALE_MIN
+                                    val maxHeight = boundary.availableHeightPx * REAR_UI_SCALE_MAX
+                                    val startWidth = boundary.availableWidthPx *
+                                        startCfg.uiWidthScale.coerceIn(REAR_UI_SCALE_MIN, REAR_UI_SCALE_MAX)
+                                    val startHeight = boundary.availableHeightPx *
+                                        startCfg.uiHeightScale.coerceIn(REAR_UI_SCALE_MIN, REAR_UI_SCALE_MAX)
+                                    val startLeft = boundary.safeLeftPx +
+                                        (boundary.availableWidthPx - startWidth) / 2f +
+                                        boundary.metrics.widthPx *
+                                        startCfg.uiOffsetX.coerceIn(-REAR_UI_OFFSET_LIMIT, REAR_UI_OFFSET_LIMIT)
+                                    val startTop = boundary.safeTopPx +
+                                        (boundary.availableHeightPx - startHeight) / 2f +
+                                        boundary.metrics.heightPx *
+                                        startCfg.uiOffsetY.coerceIn(-REAR_UI_OFFSET_LIMIT, REAR_UI_OFFSET_LIMIT)
+
+                                    var newWidth = startWidth
+                                    var newHeight = startHeight
+                                    var newLeft = startLeft
+                                    var newTop = startTop
+                                    when (editMode) {
+                                        CropEditMode.MOVE -> {
+                                            newLeft = startLeft + dx
+                                            newTop = startTop + dy
+                                        }
+                                        CropEditMode.LEFT -> {
+                                            newWidth = (startWidth - dx).coerceIn(minWidth, maxWidth)
+                                            newLeft = startLeft + (startWidth - newWidth)
+                                        }
+                                        CropEditMode.RIGHT -> {
+                                            newWidth = (startWidth + dx).coerceIn(minWidth, maxWidth)
+                                        }
+                                        CropEditMode.TOP -> {
+                                            newHeight = (startHeight - dy).coerceIn(minHeight, maxHeight)
+                                            newTop = startTop + (startHeight - newHeight)
+                                        }
+                                        CropEditMode.BOTTOM -> {
+                                            newHeight = (startHeight + dy).coerceIn(minHeight, maxHeight)
+                                        }
+                                        CropEditMode.TOP_LEFT -> {
+                                            newWidth = (startWidth - dx).coerceIn(minWidth, maxWidth)
+                                            newLeft = startLeft + (startWidth - newWidth)
+                                            newHeight = (startHeight - dy).coerceIn(minHeight, maxHeight)
+                                            newTop = startTop + (startHeight - newHeight)
+                                        }
+                                        CropEditMode.TOP_RIGHT -> {
+                                            newWidth = (startWidth + dx).coerceIn(minWidth, maxWidth)
+                                            newHeight = (startHeight - dy).coerceIn(minHeight, maxHeight)
+                                            newTop = startTop + (startHeight - newHeight)
+                                        }
+                                        CropEditMode.BOTTOM_LEFT -> {
+                                            newWidth = (startWidth - dx).coerceIn(minWidth, maxWidth)
+                                            newLeft = startLeft + (startWidth - newWidth)
+                                            newHeight = (startHeight + dy).coerceIn(minHeight, maxHeight)
+                                        }
+                                        CropEditMode.BOTTOM_RIGHT -> {
+                                            newWidth = (startWidth + dx).coerceIn(minWidth, maxWidth)
+                                            newHeight = (startHeight + dy).coerceIn(minHeight, maxHeight)
+                                        }
+                                        CropEditMode.NONE -> return@detectDragGestures
+                                    }
+                                    val nextWidthScale = snapUiScale(newWidth / boundary.availableWidthPx)
+                                    val nextHeightScale = snapUiScale(newHeight / boundary.availableHeightPx)
+                                    val nextOffsetX = ((newLeft - boundary.safeLeftPx -
+                                        (boundary.availableWidthPx - newWidth) / 2f) /
+                                        boundary.metrics.widthPx)
+                                        .coerceIn(-REAR_UI_OFFSET_LIMIT, REAR_UI_OFFSET_LIMIT)
+                                        .let(::snapUiOffset)
+                                    val nextOffsetY = ((newTop - boundary.safeTopPx -
+                                        (boundary.availableHeightPx - newHeight) / 2f) /
+                                        boundary.metrics.heightPx)
+                                        .coerceIn(-REAR_UI_OFFSET_LIMIT, REAR_UI_OFFSET_LIMIT)
+                                        .let(::snapUiOffset)
+                                    if (nextOffsetX != startCfg.uiOffsetX ||
+                                        nextOffsetY != startCfg.uiOffsetY ||
+                                        nextWidthScale != startCfg.uiWidthScale ||
+                                        nextHeightScale != startCfg.uiHeightScale
+                                    ) {
+                                        latestTransform.value(
+                                            nextOffsetX,
+                                            nextOffsetY,
+                                            nextWidthScale,
+                                            nextHeightScale,
+                                        )
+                                    }
+                                },
+                                onDragEnd = { editMode = CropEditMode.NONE },
+                                onDragCancel = { editMode = CropEditMode.NONE },
+                            )
+                        },
+                )
+            }
         }
 
         Row(
@@ -929,7 +1057,7 @@ private fun RearPreviewPanel(
             }
         }
         Text(
-            text = "在预览上拖动移动；双指可等比调整界面宽高，或用下方滑杆分别设置宽度和高度（内容会自适应重排）；半透明黑色区域是摄像头遮挡区。",
+            text = "拖动框内移动；拖动边框或四角调整宽高（内容会自适应重排）；也可以用下方滑杆精调。半透明黑色区域是摄像头遮挡区。",
             style = MiuixTheme.textStyles.footnote1,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
@@ -979,12 +1107,16 @@ private fun RearPreviewPanel(
             },
             insideMargin = PreferencePadding,
         )
-        MiuixSliderPreference(
+        ZeroTickSliderPreference(
             value = config.uiOffsetX * 100f,
             onValueChange = { raw ->
+                val previous = config.uiOffsetX
                 val next = (raw.roundToInt() / 100f)
                     .coerceIn(-REAR_UI_OFFSET_LIMIT, REAR_UI_OFFSET_LIMIT)
                 if (next != config.uiOffsetX) {
+                    if (next == 0f && previous != 0f) {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    }
                     onTransformChange(next, config.uiOffsetY, config.uiWidthScale, config.uiHeightScale)
                 }
             },
@@ -1001,12 +1133,16 @@ private fun RearPreviewPanel(
             },
             insideMargin = PreferencePadding,
         )
-        MiuixSliderPreference(
+        ZeroTickSliderPreference(
             value = config.uiOffsetY * 100f,
             onValueChange = { raw ->
+                val previous = config.uiOffsetY
                 val next = (raw.roundToInt() / 100f)
                     .coerceIn(-REAR_UI_OFFSET_LIMIT, REAR_UI_OFFSET_LIMIT)
                 if (next != config.uiOffsetY) {
+                    if (next == 0f && previous != 0f) {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    }
                     onTransformChange(config.uiOffsetX, next, config.uiWidthScale, config.uiHeightScale)
                 }
             },
@@ -1032,6 +1168,141 @@ private fun RearPreviewPanel(
             onTransformChange(0f, 0f, 1f, 1f)
         }
     }
+}
+
+private enum class CropEditMode {
+    NONE,
+    MOVE,
+    LEFT,
+    RIGHT,
+    TOP,
+    BOTTOM,
+    TOP_LEFT,
+    TOP_RIGHT,
+    BOTTOM_LEFT,
+    BOTTOM_RIGHT,
+}
+
+private fun cropModeAt(pos: Offset, frame: Rect, hitRadius: Float): CropEditMode {
+    val nearLeft = abs(pos.x - frame.left) <= hitRadius
+    val nearRight = abs(pos.x - frame.right) <= hitRadius
+    val nearTop = abs(pos.y - frame.top) <= hitRadius
+    val nearBottom = abs(pos.y - frame.bottom) <= hitRadius
+    val inBandX = pos.x in (frame.left - hitRadius)..(frame.right + hitRadius)
+    val inBandY = pos.y in (frame.top - hitRadius)..(frame.bottom + hitRadius)
+    if (!inBandX || !inBandY) return CropEditMode.NONE
+    return when {
+        nearLeft && nearTop -> CropEditMode.TOP_LEFT
+        nearRight && nearTop -> CropEditMode.TOP_RIGHT
+        nearLeft && nearBottom -> CropEditMode.BOTTOM_LEFT
+        nearRight && nearBottom -> CropEditMode.BOTTOM_RIGHT
+        nearLeft -> CropEditMode.LEFT
+        nearRight -> CropEditMode.RIGHT
+        nearTop -> CropEditMode.TOP
+        nearBottom -> CropEditMode.BOTTOM
+        pos.x in frame.left..frame.right && pos.y in frame.top..frame.bottom -> CropEditMode.MOVE
+        else -> CropEditMode.NONE
+    }
+}
+
+@Composable
+private fun CropFrameOverlay(frame: Rect, modifier: Modifier = Modifier) {
+    val accent = MiuixTheme.colorScheme.primary
+    Canvas(modifier = modifier) {
+        val stroke = 1.5.dp.toPx()
+        // Dark under-stroke keeps the white boundary readable on bright artwork.
+        drawRect(
+            color = Color.Black.copy(alpha = 0.35f),
+            topLeft = frame.topLeft,
+            size = frame.size,
+            style = Stroke(stroke * 3f),
+        )
+        drawRect(
+            color = Color.White,
+            topLeft = frame.topLeft,
+            size = frame.size,
+            style = Stroke(stroke),
+        )
+        val radius = 6.dp.toPx()
+        listOf(frame.topLeft, frame.topRight, frame.bottomLeft, frame.bottomRight).forEach { center ->
+            drawCircle(color = Color.White, radius = radius, center = center)
+            drawCircle(color = accent, radius = radius, center = center, style = Stroke(stroke))
+        }
+        val bar = 16.dp.toPx()
+        val thickness = 4.dp.toPx()
+        drawRect(
+            color = Color.White,
+            topLeft = Offset(frame.center.x - bar / 2f, frame.top - thickness / 2f),
+            size = Size(bar, thickness),
+        )
+        drawRect(
+            color = Color.White,
+            topLeft = Offset(frame.center.x - bar / 2f, frame.bottom - thickness / 2f),
+            size = Size(bar, thickness),
+        )
+        drawRect(
+            color = Color.White,
+            topLeft = Offset(frame.left - thickness / 2f, frame.center.y - bar / 2f),
+            size = Size(thickness, bar),
+        )
+        drawRect(
+            color = Color.White,
+            topLeft = Offset(frame.right - thickness / 2f, frame.center.y - bar / 2f),
+            size = Size(thickness, bar),
+        )
+    }
+}
+
+@Composable
+private fun ZeroTickSliderPreference(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: (() -> Unit)? = null,
+    title: String,
+    summary: String,
+    valueText: String,
+    valueRange: ClosedFloatingPointRange<Float>,
+    startAction: (@Composable () -> Unit)? = null,
+    insideMargin: PaddingValues = PreferencePadding,
+) {
+    BasicComponent(
+        insideMargin = insideMargin,
+        title = title,
+        summary = summary,
+        startAction = startAction,
+        endActions = {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.CenterVertically)
+                    .weight(1f, fill = false),
+            ) {
+                Text(
+                    text = valueText,
+                    fontSize = MiuixTheme.textStyles.body2.fontSize,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                )
+            }
+        },
+        bottomAction = {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Slider(
+                    value = value,
+                    onValueChange = onValueChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    valueRange = valueRange,
+                    onValueChangeFinished = onValueChangeFinished,
+                )
+                // Zero marker: a short horizontal dash over the centre of the track.
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .width(10.dp)
+                        .height(1.5.dp)
+                        .background(MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.58f)),
+                )
+            }
+        },
+    )
 }
 
 @Composable

@@ -83,6 +83,7 @@ import btm.m.auraplayer.playback.PlayerTheme
 import btm.m.auraplayer.playback.PlayerWeather
 import btm.m.auraplayer.playback.TokyoSceneLandmark
 import btm.m.auraplayer.playback.TokyoSceneTime
+import btm.m.auraplayer.rear.REAR_LYRIC_BLUR_MAX
 import btm.m.auraplayer.rear.REAR_LYRIC_OFFSET_LIMIT_MS
 import btm.m.auraplayer.rear.REAR_UI_OFFSET_LIMIT
 import btm.m.auraplayer.rear.REAR_UI_SCALE_MAX
@@ -294,6 +295,7 @@ private fun MainSettingsPage(
     val showLyrics = matchesSettingsQuery(
         query, "歌词", "字号", "大小", "行距", "翻译", "发音", "字体", "歌词主题",
         "东京", "景色", "特效", "特殊效果", "歌词时机", "时机", "偏移", "提前", "延后",
+        "歌词模糊", "模糊", "虚化",
     )
     val showPlayback = matchesSettingsQuery(
         query, "播放", "交互", "显示音量控件", "音量", "左右滑动切歌", "切歌",
@@ -487,6 +489,37 @@ private fun MainSettingsPage(
                             icon = ImageVector.vectorResource(R.drawable.ic_rear_auto_awesome),
                             accent = BadgePink,
                         ) { weather -> persistRear { it.copy(weather = weather) } }
+                        SettingsSwitchPreference(
+                            title = "歌词模糊",
+                            summary = "开启后所有歌词主题统一使用下方模糊强度",
+                            checked = rearConfig.lyricBlurEnabled,
+                            icon = ImageVector.vectorResource(R.drawable.ic_rear_auto_awesome),
+                            accent = BadgePink,
+                        ) { checked -> persistRear { it.copy(lyricBlurEnabled = checked) } }
+                        if (rearConfig.lyricBlurEnabled) {
+                            MiuixSliderPreference(
+                                value = rearConfig.lyricBlurStrength * 100f,
+                                onValueChange = { raw ->
+                                    val next = (raw.roundToInt() / 100f)
+                                        .coerceIn(0f, REAR_LYRIC_BLUR_MAX)
+                                    if (next != rearConfig.lyricBlurStrength) {
+                                        persistRear { it.copy(lyricBlurStrength = next) }
+                                    }
+                                },
+                                onValueChangeFinished = {},
+                                title = "模糊强度",
+                                summary = "0%–${(REAR_LYRIC_BLUR_MAX * 100f).roundToInt()}%，100% 为默认强度",
+                                valueText = "${(rearConfig.lyricBlurStrength * 100f).roundToInt()}%",
+                                valueRange = 0f..(REAR_LYRIC_BLUR_MAX * 100f),
+                                startAction = {
+                                    SettingsIconBadge(
+                                        ImageVector.vectorResource(R.drawable.ic_rear_auto_awesome),
+                                        BadgePink,
+                                    )
+                                },
+                                insideMargin = PreferencePadding,
+                            )
+                        }
                         SettingsArrowPreference(
                             title = "歌词选项",
                             summary = lyricOptionsSummary,

@@ -787,6 +787,8 @@ fun RearPlayerScreen(
                             lyricsInteractive = displayMode == RearDisplayMode.LYRICS,
                             lyricTheme = resolvedAppearance.lyricTheme,
                             tokyoLandmark = resolvedAppearance.tokyoSceneLandmark,
+                            lyricBlurEnabled = rearConfig.lyricBlurEnabled,
+                            lyricBlurStrength = rearConfig.lyricBlurStrength,
                             ink = ink,
                             onSeek = model::seekTo,
                             modifier = Modifier.fillMaxSize(),
@@ -1007,6 +1009,8 @@ private fun RearEmbeddedLyricView(
     lyricsInteractive: Boolean,
     lyricTheme: btm.m.auraplayer.playback.LyricTheme,
     tokyoLandmark: btm.m.auraplayer.playback.TokyoSceneLandmark,
+    lyricBlurEnabled: Boolean,
+    lyricBlurStrength: Float,
     ink: Color,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
@@ -1041,6 +1045,7 @@ private fun RearEmbeddedLyricView(
             view.onSeek = { lyricMs -> latestOnSeek((lyricMs - offsetMs).coerceAtLeast(0L)) }
             view.lyricTheme(lyricTheme)
             view.tokyoLandmark(tokyoLandmark)
+            view.lyricBlurScale(if (lyricBlurEnabled) lyricBlurStrength else 0f)
             view.inkColor(ink.toArgb())
             view.submit(
                 lines = lyrics,

@@ -19,6 +19,9 @@ import org.json.JSONObject
 /** The lyric clock can be nudged at most this far ahead of or behind playback. */
 const val REAR_LYRIC_OFFSET_LIMIT_MS = 2000
 
+/** Global lyric depth-blur strength, independent of the selected lyric theme. */
+const val REAR_LYRIC_BLUR_MAX = 2f
+
 /** Free-position bounds for the rear-screen foreground UI. Offsets are fractions of the screen. */
 const val REAR_UI_SCALE_MIN = 0.5f
 const val REAR_UI_SCALE_MAX = 4f
@@ -60,6 +63,9 @@ data class RearScreenConfig(
     val showPronunciation: Boolean = false,
     val weather: PlayerWeather = PlayerWeather.NONE,
     val lyricTheme: LyricTheme = LyricTheme.BLUR,
+    /** Global depth blur for non-active lyric lines; overrides each theme's built-in multiplier. */
+    val lyricBlurEnabled: Boolean = true,
+    val lyricBlurStrength: Float = 1f,
     val tokyoSceneTime: TokyoSceneTime = TokyoSceneTime.FOLLOW_SYSTEM,
     val tokyoSceneLandmark: TokyoSceneLandmark = TokyoSceneLandmark.CITY_WALK,
     /** Foreground UI viewport width as a fraction of the available safe width, clamped to 0.5..1.5. */
@@ -139,6 +145,8 @@ object RearScreenCodec {
         .put("showPronunciation", config.showPronunciation)
         .put("weather", config.weather.name)
         .put("lyricTheme", config.lyricTheme.name)
+        .put("lyricBlurEnabled", config.lyricBlurEnabled)
+        .put("lyricBlurStrength", config.lyricBlurStrength.coerceIn(0f, REAR_LYRIC_BLUR_MAX))
         .put("tokyoSceneTime", config.tokyoSceneTime.name)
         .put("tokyoSceneLandmark", config.tokyoSceneLandmark.name)
         .put("uiWidthScale", config.uiWidthScale.coerceIn(REAR_UI_SCALE_MIN, REAR_UI_SCALE_MAX))
@@ -196,6 +204,13 @@ object RearScreenCodec {
             lyricTheme = json.optString("lyricTheme").let { name ->
                 LyricTheme.entries.firstOrNull { it.name == name } ?: defaults.lyricTheme
             },
+            lyricBlurEnabled = json.optBoolean("lyricBlurEnabled", defaults.lyricBlurEnabled),
+            lyricBlurStrength = floatValue(
+                "lyricBlurStrength",
+                defaults.lyricBlurStrength,
+                0f,
+                REAR_LYRIC_BLUR_MAX,
+            ),
             tokyoSceneTime = json.optString("tokyoSceneTime").let { name ->
                 TokyoSceneTime.entries.firstOrNull { it.name == name } ?: defaults.tokyoSceneTime
             },

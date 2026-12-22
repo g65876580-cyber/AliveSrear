@@ -186,6 +186,8 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
     private var tokyoLandmark: TokyoSceneLandmark = TokyoSceneLandmark.CITY_WALK
     private var tokyoBillboardStyle: CityWalkBillboardStyle? = null
     private var themeSpec = lyricThemeSpec(LyricTheme.BLUR)
+    /** Non-null overrides the selected theme's depth blur (used by the rear-screen setting). */
+    private var blurScaleOverride: Float? = null
     private var spatialEnabled = false
     private var spatialTiltX = 0f
     private var spatialTiltY = 0f
@@ -280,6 +282,18 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
         rebuild()
         invalidate()
     }
+
+    fun lyricBlurScale(scale: Float?) {
+        val clamped = scale?.coerceIn(0f, 2f)
+        if (blurScaleOverride == clamped) return
+        blurScaleOverride = clamped
+        masks.evictAll()
+        pending.clear()
+        invalidate()
+    }
+
+    private fun effectiveBlurScale(): Float =
+        (blurScaleOverride ?: themeSpec.depthBlurMultiplier).coerceIn(0f, 2f)
 
     fun tokyoLandmark(landmark: TokyoSceneLandmark) {
         if (tokyoLandmark == landmark) return
@@ -435,6 +449,7 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
         val activeTheme = lyricTheme
         val activeSpec = themeSpec
         val activeTypeface = customTypeface
+        val activeBlurScale = effectiveBlurScale()
         // Retain the layout and appearance when the same content is attached again unchanged.
         if (source === lines && builtWidth == width && builtMode == mode && builtScale == scale &&
             builtBgScale == bgScale && builtLineSpacing == spacing && builtHorizontalInsetDp == insetDp &&
@@ -476,7 +491,8 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
                 for ((i, distance) in initialLyricMaskDepths(lines, FloatArray(built.size) { built[it].height },
                     positionMs, viewportHeight, rowGapPx, 40 * d)) {
                     ensureActive()
-                    prepared["$i:$distance"] = buildDepthMask(built[i], distance, mode)
+                    prepared["$i:$distance:${activeBlurScale.toBits()}"] =
+                        buildDepthMask(built[i], distance, mode, activeBlurScale)
                 }
                 built to prepared
             }
@@ -548,7 +564,7 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
         // A newly attached/rebuilt lyric viewport already represents the current playhead.
         // Start at that focus's appearance, rather than fading from an all-unselected frame.
         // Subsequent row changes keep their normal animated transitions.
-        val blurScale = themeSpec.depthBlurMultiplier.coerceIn(0f, 1.5f)
+        val blurScale = effectiveBlurScale()
         if (primeAppearance) {
             for (i in rows.indices) {
                 val selected = if (visualFocus >= 0) i == visualFocus else singing.contains(i)
@@ -910,7 +926,8 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
 
     /** Same downsampled, per-distance BlurMaskFilter cache as HyperChanger LyricView.makeBlurred. */
     private fun blurred(index: Int, distance: Int): Bitmap? {
-        val key = "$index:$distance"
+        val scale = effectiveBlurScale()
+        val key = "$index:$distance:${scale.toBits()}"
         masks.get(key)?.let { return it }
         if (!pending.add(key)) return null
         val gen = generation; val row = rows[index]; val owner = scope ?: return null
@@ -920,7 +937,7 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
         val mode = builtMode
         owner.launch {
             val bitmap = withContext(Dispatchers.Default) {
-                buildDepthMask(snapshot, distance, mode)
+                buildDepthMask(snapshot, distance, mode, scale)
             }
             if (gen == generation) { pending.remove(key); masks.put(key, bitmap); invalidate() }
         }
@@ -928,10 +945,10 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
     }
 
     /** Worker-owned paints for both first-viewport preparation and later cache misses. */
-    private fun buildDepthMask(row: Row, distance: Int, mode: Int): Bitmap {
+    private fun buildDepthMask(row: Row, distance: Int, mode: Int, blurScale: Float): Bitmap {
         val down = if (distance >= 3) 4 else 2
         val pad = (16 * d).toInt()
-        val radius = (LyricMotion.depthBlur(distance, d) * themeSpec.depthBlurMultiplier).coerceAtLeast(0.5f)
+        val radius = (LyricMotion.depthBlur(distance, d) * blurScale).coerceAtLeast(0.5f)
         val w = row.main.width + pad * 2; val h = row.height.toInt() + pad * 2
         val image = Bitmap.createBitmap(max(1, w / down), max(1, h / down), Bitmap.Config.ARGB_8888)
         val out = Canvas(image); out.scale(1f / down, 1f / down); out.translate(pad.toFloat(), pad.toFloat())

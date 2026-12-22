@@ -312,14 +312,14 @@ internal data class RearPreviewBoundary(
     fun viewportRectPx(config: RearScreenConfig, previewSize: IntSize): Rect? {
         if (previewSize.width <= 0 || previewSize.height <= 0) return null
         val maxWidthScale = if (availableWidthPx > 0) {
-            (metrics.widthPx.toFloat() / availableWidthPx).coerceIn(0.5f, 1.5f)
+            (metrics.widthPx.toFloat() / availableWidthPx).coerceIn(REAR_UI_SCALE_MIN, REAR_UI_SCALE_MAX)
         } else {
-            0.5f
+            REAR_UI_SCALE_MIN
         }
         val maxHeightScale = if (availableHeightPx > 0) {
-            (metrics.heightPx.toFloat() / availableHeightPx).coerceIn(0.5f, 1.5f)
+            (metrics.heightPx.toFloat() / availableHeightPx).coerceIn(REAR_UI_SCALE_MIN, REAR_UI_SCALE_MAX)
         } else {
-            0.5f
+            REAR_UI_SCALE_MIN
         }
         val widthScale = config.uiWidthScale.coerceIn(0.5f, maxWidthScale)
         val heightScale = config.uiHeightScale.coerceIn(0.5f, maxHeightScale)

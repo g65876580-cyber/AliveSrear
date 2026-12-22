@@ -67,8 +67,6 @@ APK 位于：
 ```
 
 本地如需输出到项目内的 `build/` 目录，可加 `-Palive.useProjectBuildDir=true`。
-GitHub Actions 会自动使用项目内 `build/`，因此 workflow 可直接读取
-`rear-lsp/build/outputs/apk/release/rear-lsp-release.apk`。
 
 ### Release 签名
 
@@ -84,11 +82,6 @@ Release 签名按 Gradle 属性 → 环境变量 → `local.properties` 的顺�
 本机已生成专用发布密钥 `signing/alives-rear-release.jks`，凭据保存在被 git 忽略的
 `local.properties` 中；请务必备份 keystore 与密码，丢失后无法覆盖升级已安装版本。
 未配置签名时，Release 会回落到 debug 签名，仅适合本地直接安装验证，不要当正式发布包。
-
-GitHub Actions 的发布流程见 `.github/workflows/rear-lsp-release.yml`：在
-`rear-v*` 标签或手动触发时构建并上传 APK，标签触发时会同时创建 GitHub Release。
-使用前需在仓库 Secrets 中配置 `SIGNING_KEY_BASE64`（keystore 的 Base64）、
-`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`，取值与上面的本地签名一致。
 
 ## 在设备上启用
 

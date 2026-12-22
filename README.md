@@ -84,7 +84,7 @@ AliveSrear 是一个**独立的 LSPosed 模块**，不修改 AliveSmusic 主程�
 ./gradlew :rear-lsp:assembleRelease
 ```
 
-本地默认将产物写到 `~/.aura-build/AliveSmusic/rear-lsp/outputs/apk/release/rear-lsp-release.apk`（由根目录 [build.gradle.kts](build.gradle.kts) 重定向）；加 `-Palive.useProjectBuildDir=true` 或设置 `GITHUB_ACTIONS=true` 时输出到 `rear-lsp/build/outputs/apk/release/`。Release 默认使用专用签名（`signing/` 与 `local.properties` 不进仓库）；CI 自动打包见 [rear-lsp-release.yml](.github/workflows/rear-lsp-release.yml)，需要配置签名 Secrets。
+本地默认将产物写到 `~/.aura-build/AliveSmusic/rear-lsp/outputs/apk/release/rear-lsp-release.apk`（由根目录 [build.gradle.kts](build.gradle.kts) 重定向）；加 `-Palive.useProjectBuildDir=true` 或设置 `GITHUB_ACTIONS=true` 时输出到 `rear-lsp/build/outputs/apk/release/`。Release 默认使用专用签名（`signing/` 与 `local.properties` 不进仓库）。
 
 ## 仓库结构
 
@@ -92,7 +92,7 @@ AliveSrear 是一个**独立的 LSPosed 模块**，不修改 AliveSmusic 主程�
 rear-lsp/     LSPosed 模块：应用壳、系统音乐页注入、歌词语料/歌词源、设置桥
 rear-ui/      背屏 Compose UI：界面、歌词解析与渲染、设置页
 app/          上游 AliveSmusic 源码快照（保留作参考与来源记录，发布的模块 APK 不使用）
-.github/      GitHub Actions 工作流
+.github/      Issue 表单与 Pull Request 模板
 ```
 
 发布用 APK 位于 GitHub Releases；本地 `dist/` 是构建产物，不纳入 Git。`v0.1.0` 为主要模块，仓库根目录保留上游项目的源码、许可证与归属记录。

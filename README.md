@@ -4,7 +4,9 @@
 
 <h1 align="center"><strong>AliveSrear</strong></h1>
 
-<p align="center">把 AliveSmusic 的背屏音乐界面装进小米妙享背屏的独立 LSPosed 模块。</p>
+<p align="center"><strong>因为 AliveSmusic 的背屏太好看了，所以我把它单独抠了出来。</strong></p>
+
+<p align="center">独立 LSPosed 模块 · 不修改 AliveSmusic · 支持 MediaSession 的音乐 App 都能用</p>
 
 <p align="center">
   <a href="https://github.com/g65876580-cyber/AliveSrear/releases">下载</a> ·
@@ -22,7 +24,33 @@
 
 > **0.1.0 公开测试版**：功能和界面仍在完善，欢迎试用和反馈问题；暂不接受把它当成稳定版。
 
-AliveSrear 是一个**独立的 LSPosed 模块**，不修改 AliveSmusic 主程序。它接管小米妙享背屏的系统音乐页 `MusicControlScreenElement`，用从 AliveSmusic 提取的 Compose 背屏界面替换原有音乐页，并由当前活动的 `MediaSession` 驱动——所以不只 AliveSmusic，其它提供媒体会话的音乐 App 也能在背屏上显示和控歌。
+AliveSrear 是一个**独立的 LSPosed 模块**，不修改 AliveSmusic 主程序。它把 AliveSmusic 的背屏 Compose 界面挂进小米妙享背屏的系统音乐页 `MusicControlScreenElement`，由当前活动的 `MediaSession` 驱动；不另起独立的自绘背屏窗口，减少自绘背屏被系统页面覆盖的问题。除 AliveSmusic 外，QQ 音乐、网易云音乐等其它提供 `MediaSession` 的音乐 App 也能在背屏上显示和控歌。
+
+## 背屏截图
+
+<p align="center">同一块背屏，不同主题和歌词氛围。</p>
+
+<p align="center">
+  <img src="rear-lsp/screenshots/back/back-01-controls-teal.webp" width="48%" alt="背屏播放控制（青绿）">
+  <img src="rear-lsp/screenshots/back/back-02-lyrics-teal.webp" width="48%" alt="背屏歌词（青绿）">
+</p>
+
+<p align="center">
+  <img src="rear-lsp/screenshots/back/back-03-controls-sunset.webp" width="48%" alt="背屏播放控制（落日）">
+  <img src="rear-lsp/screenshots/back/back-04-lyrics-sunset.webp" width="48%" alt="背屏歌词（落日）">
+</p>
+
+<p align="center">
+  <img src="rear-lsp/screenshots/back/back-05-lyrics-neon.webp" width="48%" alt="背屏歌词（霓虹）">
+  <img src="rear-lsp/screenshots/back/back-06-lyrics-sepia.webp" width="48%" alt="背屏歌词（木纹）">
+</p>
+
+<p align="center">
+  <img src="rear-lsp/screenshots/back/back-07-lyrics-ocean.webp" width="48%" alt="背屏歌词（深海）">
+  <img src="rear-lsp/screenshots/back/back-08-controls-dark.webp" width="48%" alt="背屏播放控制（深色）">
+</p>
+
+## 设置页
 
 ![AliveSrear 设置页](rear-lsp/screenshots/settings.png)
 

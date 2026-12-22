@@ -1,11 +1,15 @@
-# AliveSrear（AliveSmusic 背屏系统播放页，独立 LSPosed 模块）
+# AliveSrear
+
+**AliveSmusic 背屏系统播放页 · 独立 LSPosed 模块**
 
 独立的 LSPosed 模块，**不修改 AliveSmusic 主程序**。模块在
 `com.xiaomi.subscreencenter` 的系统音乐页 `MamlView` 上注入一套从 AliveSmusic
 背屏 UI 提取的 Compose 界面，并用当前活动 `MediaSession` 驱动它。
 
+背屏实拍见 [根目录 README 的截图](../README.md#背屏截图)。
+
 当前为 **0.1.0**（首个公开测试版，仍在持续完善）。安装后桌面应用名、模块名、设置页顶部大标题与标签均为 **AliveSrear**，
-启动图标使用专为背屏设计的 aliveS rear 渐变标（自适应图标 + 传统密度图标）。
+启动图标使用专为背屏设计的 AliveSrear 渐变标（自适应图标 + 传统密度图标）。
 
 ## 功能
 

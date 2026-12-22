@@ -26,7 +26,7 @@ dependencyResolutionManagement {
         }
     }
 }
-rootProject.name = "AliveSmusic"
+rootProject.name = "AliveSrear"
 include(":app")
 include(":rear-lsp")
 include(":rear-ui")

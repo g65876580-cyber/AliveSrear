@@ -7,14 +7,10 @@ plugins {
 }
 
 /**
- * 本地构建环境适配（参考 /Volumes/szy/YJappV6 的做法）。
+ * 本地构建输出重定向：默认写到 ~/.aura-build/<项目名>，避免仓库位于移动盘或
+ * exFAT 文件系统时 build 目录的权限、伴随文件与增量构建问题；源码仍留在仓库内。
  *
- * 本仓库位于 exFAT 移动盘 /Volumes/szy：该文件系统不支持 POSIX 权限和符号链接，
- * macOS 还会为每个文件生成 ._ 伴随文件，AGP 扫描 build 目录时容易报错、增量构建也慢。
- * 这里把构建输出重定向到本机磁盘，源码仍留在项目目录。
- *
- * CI（GitHub Actions）使用项目内默认的 build/ 输出目录，便于 workflow 直接上传；
- * 本地需要项目内构建时也可加 -Palive.useProjectBuildDir=true。
+ * CI 或 -Palive.useProjectBuildDir=true 时使用项目内默认的 build/ 输出目录。
  */
 val isCi = System.getenv("GITHUB_ACTIONS")?.equals("true", ignoreCase = true) == true
 val useProjectBuildDir = providers.gradleProperty("alive.useProjectBuildDir").orNull?.toBoolean() == true

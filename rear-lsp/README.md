@@ -67,8 +67,8 @@ Release：
 APK 位于：
 
 ```text
-~/.aura-build/AliveSmusic/rear-lsp/outputs/apk/debug/rear-lsp-debug.apk
-~/.aura-build/AliveSmusic/rear-lsp/outputs/apk/release/rear-lsp-release.apk
+~/.aura-build/AliveSrear/rear-lsp/outputs/apk/debug/rear-lsp-debug.apk
+~/.aura-build/AliveSrear/rear-lsp/outputs/apk/release/rear-lsp-release.apk
 ```
 
 本地如需输出到项目内的 `build/` 目录，可加 `-Palive.useProjectBuildDir=true`。

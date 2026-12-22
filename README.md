@@ -90,7 +90,7 @@ AliveSrear 是一个**独立、非官方的 LSPosed 模块**，不修改 AliveSm
 ./gradlew :rear-lsp:assembleRelease
 ```
 
-本地默认将产物写到 `~/.aura-build/AliveSmusic/rear-lsp/outputs/apk/release/rear-lsp-release.apk`（由根目录 [build.gradle.kts](build.gradle.kts) 重定向）；加 `-Palive.useProjectBuildDir=true` 或设置 `GITHUB_ACTIONS=true` 时输出到 `rear-lsp/build/outputs/apk/release/`。Release 默认使用专用签名（`signing/` 与 `local.properties` 不进仓库）。
+本地默认将产物写到 `~/.aura-build/AliveSrear/rear-lsp/outputs/apk/release/rear-lsp-release.apk`（由根目录 [build.gradle.kts](build.gradle.kts) 重定向）；加 `-Palive.useProjectBuildDir=true` 或设置 `GITHUB_ACTIONS=true` 时输出到 `rear-lsp/build/outputs/apk/release/`。Release 默认使用专用签名（`signing/` 与 `local.properties` 不进仓库）。
 
 ## 仓库结构
 

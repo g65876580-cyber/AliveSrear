@@ -62,6 +62,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
@@ -90,6 +91,7 @@ import btm.m.auraplayer.lyrics.PlayerLyricView
 import btm.m.auraplayer.playback.PlayerTheme
 import btm.m.auraplayer.rear.REAR_LYRIC_OFFSET_LIMIT_MS
 import btm.m.auraplayer.rear.RearColorMode
+import btm.m.auraplayer.rear.LocalRearSafeInsetsOverride
 import btm.m.auraplayer.rear.RearCutoutRect
 import btm.m.auraplayer.rear.RearSafeInsetsPx
 import btm.m.auraplayer.rear.RearScreenDevice
@@ -101,6 +103,8 @@ import btm.m.auraplayer.ui.LocalAppUiStyle
 import btm.m.auraplayer.ui.LocalToolbarBackdrop
 import btm.m.auraplayer.ui.fitCoverAspectRatio
 import btm.m.auraplayer.ui.rememberCoverAspectRatio
+import btm.m.auraplayer.rearui.LocalRearUiPreviewMode
+import btm.m.auraplayer.rearui.RearUiPreviewMode
 import btm.m.auraplayer.ui.tr
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -163,10 +167,12 @@ fun RearPlayerScreen(
 
     val isLightPalette = !amoledBlack && !effectiveDark
 
+    val previewMode = LocalRearUiPreviewMode.current
     var rearLyricsMode by rememberSaveable { mutableStateOf(false) }
     val displayMode = when {
-        isAodMode -> RearDisplayMode.AOD
-        rearLyricsMode -> RearDisplayMode.LYRICS
+        previewMode == RearUiPreviewMode.AOD || isAodMode -> RearDisplayMode.AOD
+        previewMode == RearUiPreviewMode.LYRICS || (previewMode == null && rearLyricsMode) ->
+            RearDisplayMode.LYRICS
         else -> RearDisplayMode.CONTROL
     }
 
@@ -258,6 +264,15 @@ fun RearPlayerScreen(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
+                // The settings preview and the real rear screen both apply these free-placement
+                // values. Move/scale the foreground UI only; the wallpaper stays edge-to-edge.
+                .graphicsLayer {
+                    scaleX = rearConfig.uiScaleX.coerceIn(0.5f, 1.5f)
+                    scaleY = rearConfig.uiScaleY.coerceIn(0.5f, 1.5f)
+                    translationX = size.width * rearConfig.uiOffsetX.coerceIn(-0.75f, 0.75f)
+                    translationY = size.height * rearConfig.uiOffsetY.coerceIn(-0.75f, 0.75f)
+                    transformOrigin = TransformOrigin.Center
+                }
                 .padding(safeInsets),
         ) {
             if (song == null) {
@@ -846,6 +861,8 @@ private data class RearSafeGeometry(
 
 @Composable
 private fun rememberRearSafeGeometry(): RearSafeGeometry {
+    val override = LocalRearSafeInsetsOverride.current
+    if (override != null) return RearSafeGeometry(override, 0.dp, 0.dp, 0.dp)
     val view = LocalView.current
     val density = LocalDensity.current
     var insetsPx by remember { mutableStateOf(RearSafeInsetsPx(0, 0, 0, 0)) }

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">AliveSrear</string>
-    <string name="xposed_description">用 AliveSrear 接管小米妙享背屏的系统音乐页，并由当前 MediaSession 驱动；支持任意音乐应用。</string>
+    <string name="xposed_description">把 Aura Player（经 AliveSmusic）的背屏音乐界面挂进小米妙享背屏的系统音乐页；由当前 MediaSession 驱动，支持任意音乐应用。</string>
 </resources>

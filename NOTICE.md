@@ -7,6 +7,13 @@ Changes: AliveSmusic branding, new launcher icon, Coolapk link in About, plus th
 feature work recorded in the fork's commit history. Upstream copyright and all
 notices below remain in force.
 
+AliveSrear — an unofficial LSPosed module added to this repository. `rear-lsp/` and
+`rear-ui/` mount a rear-screen Compose UI extracted from AliveSmusic, which is itself a
+fork of Aura Player. The back-screen UI and visual style originate from Aura Player
+(ColdP and contributors). AliveSrear's own changes are limited to extraction, host
+injection, MediaSession bridging, helper providers, module settings and related module
+adaptations. Upstream copyright and all notices below remain in force.
+
 - libkugou_server.so (`app/src/main/jniLibs/arm64-v8a/`, `com.md3music.premium.KugouApiService`) —
   embedded Rust Kugou API server taken from zzyoxml/md3Music (https://github.com/zzyoxml/md3Music),
   Copyright its contributors, AGPL-3.0. Redistributed unmodified as a prebuilt library; its

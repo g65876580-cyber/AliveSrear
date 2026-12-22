@@ -4,9 +4,9 @@
 
 <h1 align="center"><strong>AliveSrear</strong></h1>
 
-<p align="center"><strong>因为 AliveSmusic 的背屏太好看了，所以我把它单独抠了出来。</strong></p>
+<p align="center"><strong>因为 Aura Player 的背屏太好看了，所以我把它从 AliveSmusic 里单独抠了出来。</strong></p>
 
-<p align="center">独立 LSPosed 模块 · 不修改 AliveSmusic · 支持 MediaSession 的音乐 App 都能用</p>
+<p align="center">非官方 LSPosed 模块 · 不修改 AliveSmusic · 支持 MediaSession 的音乐 App 都能用</p>
 
 <p align="center">
   <a href="https://github.com/g65876580-cyber/AliveSrear/releases">下载</a> ·
@@ -24,8 +24,10 @@
 </p>
 
 > **0.1.0 公开测试版**：功能和界面仍在完善，欢迎试用和反馈问题；暂不接受把它当成稳定版。
+>
+> **非官方模块**：AliveSrear 与 AliveSmusic、Aura Player 官方没有隶属关系。
 
-AliveSrear 是一个**独立的 LSPosed 模块**，不修改 AliveSmusic 主程序。它把 AliveSmusic 的背屏 Compose 界面挂进小米妙享背屏的系统音乐页 `MusicControlScreenElement`，由当前活动的 `MediaSession` 驱动；不另起独立的自绘背屏窗口，减少自绘背屏被系统页面覆盖的问题。除 AliveSmusic 外，QQ 音乐、网易云音乐等其它提供 `MediaSession` 的音乐 App 也能在背屏上显示和控歌。
+AliveSrear 是一个**独立、非官方的 LSPosed 模块**，不修改 AliveSmusic 主程序。背屏界面与视觉样式来自 [Aura Player](https://github.com/ColdP/AuraPlayer)（ColdP 及贡献者），本模块通过 [AliveSmusic](https://github.com/1989930042-pixel/AliveSmusic) 提取这份 Compose 界面，并把它挂进小米妙享背屏的系统音乐页 `MusicControlScreenElement`，由当前活动的 `MediaSession` 驱动；不另起独立的自绘背屏窗口，减少自绘背屏被系统页面覆盖的问题。AliveSrear 自己的改动主要是注入、MediaSession 桥接、歌词/封面 helper 与设置同步。除 AliveSmusic 外，QQ 音乐、网易云音乐等其它提供 `MediaSession` 的音乐 App 也能在背屏上显示和控歌。
 
 ## 背屏截图
 
@@ -58,9 +60,11 @@ AliveSrear 是一个**独立的 LSPosed 模块**，不修改 AliveSmusic 主程�
 ## 功能
 
 - **逐字歌词**：优先使用 QQ 音乐 QRC，每个字都有独立的毫秒起止时间；失败时回退网易云音乐和 LRCLIB。有真实逐字时间轴时按字扫光；只有句级 LRC 时间时整句在行首准确点亮，不再按字数平均分配伪造逐字进度。
-- **歌词时机调整**：设置 → 歌词里的滑杆，范围 **-2000 ~ +2000 ms**，**50 ms** 一档。正值「延后」适合歌词早于人声，负值「提前」适合歌词晚于人声；只调整歌词时钟，进度条仍显示真实播放位置，点按歌词跳转也会换算回真实曲目位置。
+- **歌词时机调整**：设置 → 歌词里的滑杆，范围 **-2000 ~ +2000 ms**，**50 ms** 一档。正值「延后」适合歌词早于人声，负值「提前」适合歌词晚于人声；只调整歌词时钟，进度条仍显示真实播放位置，点按歌词跳转也会换算回真实曲目位置。滑杆回到 **0 ms** 时会短震一次，方便盲调回中。
 - **背屏音乐界面**：封面、歌名/歌手、播放/暂停、上一首/下一首、进度拖动、歌词、翻译与罗马音、歌词字体导入（TTF/OTF）、音量控件、左右滑动切歌。
 - **主题与外观**：界面主题、歌词主题、AMOLED 纯黑、颜色模式、歌词大小/行距、特殊效果、3D 东京景色与时段。所有外观均由 AliveSrear 自己的设置页决定，不会和 AliveSmusic 主应用互相覆盖。
+- **背屏预览**：设置页顶部实时渲染当前主题、歌词和外观配置，支持切换「控制 / 歌词 / 息屏」三种画面；预览使用示例歌曲，不会打断正在播放的音乐。
+- **界面位置与宽高**：在预览上拖动移动、双指等比缩放，或用滑杆分别调整界面宽度和高度；可以把界面继续延伸到摄像头遮挡区，支持一键重置。
 - **背屏与性能**：简化息屏（AOD）显示、AOD / 亮屏分别限制帧率（跟随系统 / 30 / 45 / 60 / 90 / 120 帧）、显示实际绘制 FPS、通过 root 重启系统背屏服务。
 - **独立模块**：模块自带歌词搜索与封面 helper（模块进程联网）；LSPosed 作用域**只勾选 `com.xiaomi.subscreencenter`**。
 
@@ -91,7 +95,7 @@ AliveSrear 是一个**独立的 LSPosed 模块**，不修改 AliveSmusic 主程�
 ```text
 rear-lsp/     LSPosed 模块：应用壳、系统音乐页注入、歌词语料/歌词源、设置桥
 rear-ui/      背屏 Compose UI：界面、歌词解析与渲染、设置页
-app/          上游 AliveSmusic 源码快照（保留作参考与来源记录，发布的模块 APK 不使用）
+app/          上游 AliveSmusic 源码快照（背屏界面源自 Aura Player；仅作参考与来源记录，发布的模块 APK 不使用）
 .github/      Issue 表单与 Pull Request 模板
 ```
 
@@ -122,7 +126,8 @@ app/          上游 AliveSmusic 源码快照（保留作参考与来源记录�
 
 本项目遵循 **AGPL-3.0-or-later**；上游代码与素材的版权归各原作者所有，本仓库只对背屏模块相关的修改与新增部分主张权利。完整权利声明与第三方归属见 [LICENSE](LICENSE)、[NOTICE.md](NOTICE.md)。
 
-- [AliveSmusic](https://github.com/1989930042-pixel/AliveSmusic)：背屏 UI 来源（AGPL-3.0-or-later）；其基于 [Aura Player](https://github.com/ColdP/AuraPlayer)（ColdP，AGPL-3.0-or-later）。
+- [Aura Player](https://github.com/ColdP/AuraPlayer)（ColdP 及贡献者，AGPL-3.0-or-later）：背屏界面与视觉样式的原始来源。
+- [AliveSmusic](https://github.com/1989930042-pixel/AliveSmusic)（AGPL-3.0-or-later）：Aura Player 的二次修改版本；本模块的 `rear-ui` 界面从它的源码中提取。
 - [HyperMusicCover](https://github.com/zyl6932/HyperMusicCover) / [HyperLyrics Enhanced](https://github.com/juren233/HyperLyrics-Enhanced)：逐字歌词、QRC 解密与时间轴思路（AGPL/GPL-3.0）。
 - [Miuix](https://github.com/compose-miuix-ui/miuix)（Apache-2.0）与 [Material Design Icons](https://github.com/google/material-design-icons)（Apache-2.0）：设置页组件及部分矢量图标样式。
 - [REAREye](https://github.com/killerprojecte/REAREye)（GPL-3.0）：音乐白名单定位参考。

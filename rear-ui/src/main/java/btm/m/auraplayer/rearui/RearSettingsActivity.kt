@@ -9,6 +9,7 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.os.Bundle
+import android.view.HapticFeedbackConstants
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -20,6 +21,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,6 +49,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,13 +59,16 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -72,6 +79,9 @@ import btm.m.auraplayer.playback.PlayerWeather
 import btm.m.auraplayer.playback.TokyoSceneLandmark
 import btm.m.auraplayer.playback.TokyoSceneTime
 import btm.m.auraplayer.rear.REAR_LYRIC_OFFSET_LIMIT_MS
+import btm.m.auraplayer.rear.REAR_UI_OFFSET_LIMIT
+import btm.m.auraplayer.rear.REAR_UI_SCALE_MAX
+import btm.m.auraplayer.rear.REAR_UI_SCALE_MIN
 import btm.m.auraplayer.rear.RearColorMode
 import btm.m.auraplayer.rear.RearLyricSpacing
 import btm.m.auraplayer.rear.RearScreenConfig
@@ -88,7 +98,6 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
-import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -148,6 +157,7 @@ private val BadgePink = Color(0xFFFF375F)
 private val BadgeIndigo = Color(0xFF5E5CE6)
 private val BadgeGray = Color(0xFF8C9CAC)
 
+private const val AURAPLAYER_GITHUB = "https://github.com/ColdP/AuraPlayer"
 private const val ALIVESMUSIC_GITHUB = "https://github.com/1989930042-pixel/AliveSmusic"
 private const val MIUIX_GITHUB = "https://github.com/compose-miuix-ui/miuix"
 private const val REAREYE_GITHUB = "https://github.com/killerprojecte/REAREye"
@@ -265,7 +275,11 @@ private fun MainSettingsPage(
     }
     val background = settingsBackground(dark)
     val scrollBehavior = MiuixScrollBehavior()
+    val view = LocalView.current
 
+    val showPreview = matchesSettingsQuery(
+        query, "预览", "界面", "边界", "拖动", "缩放", "摄像头", "位置",
+    )
     val showAppearance = matchesSettingsQuery(
         query, "外观", "界面主题", "AMOLED", "纯黑", "颜色模式",
     )
@@ -286,9 +300,9 @@ private fun MainSettingsPage(
         query, "背屏服务", "重启背屏应用", "重启", "root", "服务",
     )
     val showAbout = matchesSettingsQuery(
-        query, "开源", "致谢", "AliveSmusic", "REAREye", "Miuix", "项目",
+        query, "开源", "致谢", "Aura Player", "Aura", "AliveSmusic", "REAREye", "Miuix", "项目",
     )
-    val anySectionVisible = showAppearance || showLyrics || showPlayback ||
+    val anySectionVisible = showPreview || showAppearance || showLyrics || showPlayback ||
         showPerformance || showAutoSearch || showService || showAbout
 
     Scaffold(
@@ -314,6 +328,26 @@ private fun MainSettingsPage(
         ) {
             item(key = "settings_search") {
                 SettingsSearchField(query = query, onQueryChange = { query = it })
+            }
+
+            if (showPreview) {
+                item(key = "preview") {
+                    SettingsSection("背屏预览") {
+                        RearPreviewPanel(
+                            config = rearConfig,
+                            onTransformChange = { offsetX, offsetY, scaleX, scaleY ->
+                                persistRear {
+                                    it.copy(
+                                        uiOffsetX = offsetX,
+                                        uiOffsetY = offsetY,
+                                        uiScaleX = scaleX,
+                                        uiScaleY = scaleY,
+                                    )
+                                }
+                            },
+                        )
+                    }
+                }
             }
 
             if (showAppearance) {
@@ -369,10 +403,14 @@ private fun MainSettingsPage(
                         MiuixSliderPreference(
                             value = lyricOffsetDraft,
                             onValueChange = { raw ->
+                                val previous = lyricOffsetDraft.roundToInt()
                                 val snapped = (raw / LYRIC_OFFSET_STEP_MS).roundToInt() * LYRIC_OFFSET_STEP_MS
                                 lyricOffsetDraft = snapped
                                     .coerceIn(-REAR_LYRIC_OFFSET_LIMIT_MS, REAR_LYRIC_OFFSET_LIMIT_MS)
                                     .toFloat()
+                                if (snapped == 0 && previous != 0) {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                }
                                 // Persist on every stepped change rather than waiting for a drag-end
                                 // callback: Miuix's slider does not report taps on its track that way.
                                 if (lyricOffsetDraft.roundToInt() != rearConfig.lyricOffsetMs) {
@@ -566,10 +604,16 @@ private fun MainSettingsPage(
                 item(key = "about") {
                     SettingsSection("开源项目") {
                         SettingsArrowPreference(
-                            title = "AliveSmusic",
-                            summary = "背屏 UI 来源（AGPL-3.0-or-later）",
+                            title = "Aura Player",
+                            summary = "背屏界面与视觉样式来源（AGPL-3.0-or-later）",
                             icon = MiuixIcons.Symbol.Music1.toImageVector(),
                             accent = BadgePink,
+                        ) { openExternalUrl(context, AURAPLAYER_GITHUB) }
+                        SettingsArrowPreference(
+                            title = "AliveSmusic",
+                            summary = "界面提取来源（AGPL-3.0-or-later）",
+                            icon = MiuixIcons.Symbol.Music1.toImageVector(),
+                            accent = BadgeBlue,
                         ) { openExternalUrl(context, ALIVESMUSIC_GITHUB) }
                         SettingsArrowPreference(
                             title = "REAREye",
@@ -649,9 +693,14 @@ private fun MainSettingsPage(
                             color = MiuixTheme.colorScheme.onBackground,
                         )
                         Text(
-                            text = "版本 $MODULE_VERSION · 逐字歌词 · 全新外观",
+                            text = "版本 $MODULE_VERSION · 背屏界面来自 Aura Player",
                             style = MiuixTheme.textStyles.footnote1,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                        Text(
+                            text = "非官方模块 · 与 AliveSmusic / Aura Player 无隶属关系",
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.78f),
                         )
                     }
                 }
@@ -810,6 +859,222 @@ private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
         colors = CardDefaults.defaultColors(color = settingsCardColor()),
         content = content,
     )
+}
+
+@Composable
+private fun RearPreviewPanel(
+    config: RearScreenConfig,
+    onTransformChange: (Float, Float, Float, Float) -> Unit,
+) {
+    var mode by remember { mutableStateOf(RearUiPreviewMode.CONTROL) }
+    val latestConfig = rememberUpdatedState(config)
+    val latestTransform = rememberUpdatedState(onTransformChange)
+    val previewSize = remember { mutableStateOf(IntSize.Zero) }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(Color.Black)
+                .onSizeChanged { previewSize.value = it },
+        ) {
+            RearUiPreview(
+                config = config,
+                mode = mode,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            // The preview doubles as the placement editor: drag to move, pinch to resize both axes.
+            // It deliberately consumes touches so the sample player's buttons never act.
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            val size = previewSize.value
+                            if (size.width <= 0 || size.height <= 0) return@detectTransformGestures
+                            val current = latestConfig.value
+                            val nextX = snapUiOffset(current.uiOffsetX + pan.x / size.width)
+                            val nextY = snapUiOffset(current.uiOffsetY + pan.y / size.height)
+                            val nextScaleX = snapUiScale(current.uiScaleX * zoom)
+                            val nextScaleY = snapUiScale(current.uiScaleY * zoom)
+                            if (nextX != current.uiOffsetX ||
+                                nextY != current.uiOffsetY ||
+                                nextScaleX != current.uiScaleX ||
+                                nextScaleY != current.uiScaleY
+                            ) {
+                                latestTransform.value(nextX, nextY, nextScaleX, nextScaleY)
+                            }
+                        }
+                    },
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PreviewModeChip("控制", mode == RearUiPreviewMode.CONTROL) {
+                mode = RearUiPreviewMode.CONTROL
+            }
+            PreviewModeChip("歌词", mode == RearUiPreviewMode.LYRICS) {
+                mode = RearUiPreviewMode.LYRICS
+            }
+            PreviewModeChip("息屏", mode == RearUiPreviewMode.AOD) {
+                mode = RearUiPreviewMode.AOD
+            }
+        }
+        Text(
+            text = "在预览上拖动移动；双指可等比缩放，或用下方滑杆分别调整宽度和高度；半透明黑色区域是摄像头遮挡区，界面可以继续延伸到它下面。",
+            style = MiuixTheme.textStyles.footnote1,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+        )
+
+        MiuixSliderPreference(
+            value = config.uiScaleX * 100f,
+            onValueChange = { raw ->
+                val next = (raw.roundToInt() / 100f)
+                    .coerceIn(REAR_UI_SCALE_MIN, REAR_UI_SCALE_MAX)
+                if (next != config.uiScaleX) {
+                    onTransformChange(config.uiOffsetX, config.uiOffsetY, next, config.uiScaleY)
+                }
+            },
+            onValueChangeFinished = {},
+            title = "界面宽度",
+            summary = "横向拉伸，50%–150%",
+            valueText = "${(config.uiScaleX * 100f).roundToInt()}%",
+            valueRange = (REAR_UI_SCALE_MIN * 100f)..(REAR_UI_SCALE_MAX * 100f),
+            startAction = {
+                SettingsIconBadge(
+                    ImageVector.vectorResource(R.drawable.ic_rear_swap_horiz),
+                    BadgeBlue,
+                )
+            },
+            insideMargin = PreferencePadding,
+        )
+        MiuixSliderPreference(
+            value = config.uiScaleY * 100f,
+            onValueChange = { raw ->
+                val next = (raw.roundToInt() / 100f)
+                    .coerceIn(REAR_UI_SCALE_MIN, REAR_UI_SCALE_MAX)
+                if (next != config.uiScaleY) {
+                    onTransformChange(config.uiOffsetX, config.uiOffsetY, config.uiScaleX, next)
+                }
+            },
+            onValueChangeFinished = {},
+            title = "界面高度",
+            summary = "纵向拉伸，50%–150%",
+            valueText = "${(config.uiScaleY * 100f).roundToInt()}%",
+            valueRange = (REAR_UI_SCALE_MIN * 100f)..(REAR_UI_SCALE_MAX * 100f),
+            startAction = {
+                SettingsIconBadge(
+                    ImageVector.vectorResource(R.drawable.ic_rear_line_spacing),
+                    BadgeGreen,
+                )
+            },
+            insideMargin = PreferencePadding,
+        )
+        MiuixSliderPreference(
+            value = config.uiOffsetX * 100f,
+            onValueChange = { raw ->
+                val next = (raw.roundToInt() / 100f)
+                    .coerceIn(-REAR_UI_OFFSET_LIMIT, REAR_UI_OFFSET_LIMIT)
+                if (next != config.uiOffsetX) {
+                    onTransformChange(next, config.uiOffsetY, config.uiScaleX, config.uiScaleY)
+                }
+            },
+            onValueChangeFinished = {},
+            title = "水平位置",
+            summary = "正值向右、负值向左（±75% 屏宽）",
+            valueText = uiOffsetPercentLabel(config.uiOffsetX),
+            valueRange = (-REAR_UI_OFFSET_LIMIT * 100f)..(REAR_UI_OFFSET_LIMIT * 100f),
+            startAction = {
+                SettingsIconBadge(
+                    ImageVector.vectorResource(R.drawable.ic_rear_swap_horiz),
+                    BadgeGreen,
+                )
+            },
+            insideMargin = PreferencePadding,
+        )
+        MiuixSliderPreference(
+            value = config.uiOffsetY * 100f,
+            onValueChange = { raw ->
+                val next = (raw.roundToInt() / 100f)
+                    .coerceIn(-REAR_UI_OFFSET_LIMIT, REAR_UI_OFFSET_LIMIT)
+                if (next != config.uiOffsetY) {
+                    onTransformChange(config.uiOffsetX, next, config.uiScaleX, config.uiScaleY)
+                }
+            },
+            onValueChangeFinished = {},
+            title = "垂直位置",
+            summary = "正值向下、负值向上（±75% 屏高）",
+            valueText = uiOffsetPercentLabel(config.uiOffsetY),
+            valueRange = (-REAR_UI_OFFSET_LIMIT * 100f)..(REAR_UI_OFFSET_LIMIT * 100f),
+            startAction = {
+                SettingsIconBadge(
+                    ImageVector.vectorResource(R.drawable.ic_rear_line_spacing),
+                    BadgePurple,
+                )
+            },
+            insideMargin = PreferencePadding,
+        )
+        SettingsArrowPreference(
+            title = "重置界面位置",
+            summary = "恢复居中与 100% 缩放",
+            icon = MiuixIcons.Symbol.Reset.toImageVector(),
+            accent = BadgeGray,
+        ) {
+            onTransformChange(0f, 0f, 1f, 1f)
+        }
+    }
+}
+
+@Composable
+private fun PreviewModeChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val background = if (selected) {
+        MiuixTheme.colorScheme.primary
+    } else {
+        MiuixTheme.colorScheme.surfaceContainerHigh
+    }
+    val foreground = if (selected) {
+        MiuixTheme.colorScheme.onPrimary
+    } else {
+        MiuixTheme.colorScheme.onSurfaceVariantSummary
+    }
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(background)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MiuixTheme.textStyles.body2,
+            color = foreground,
+        )
+    }
+}
+
+private fun snapUiOffset(value: Float): Float =
+    (value.coerceIn(-REAR_UI_OFFSET_LIMIT, REAR_UI_OFFSET_LIMIT) * 100f).roundToInt() / 100f
+
+private fun snapUiScale(value: Float): Float =
+    (value.coerceIn(REAR_UI_SCALE_MIN, REAR_UI_SCALE_MAX) * 100f).roundToInt() / 100f
+
+private fun uiOffsetPercentLabel(offset: Float): String {
+    val percent = (offset * 100f).roundToInt()
+    return if (percent > 0) "+$percent%" else "$percent%"
 }
 
 @Composable

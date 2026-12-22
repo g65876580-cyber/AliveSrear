@@ -19,6 +19,11 @@ import org.json.JSONObject
 /** The lyric clock can be nudged at most this far ahead of or behind playback. */
 const val REAR_LYRIC_OFFSET_LIMIT_MS = 2000
 
+/** Free-position bounds for the rear-screen foreground UI. Offsets are fractions of the screen. */
+const val REAR_UI_SCALE_MIN = 0.5f
+const val REAR_UI_SCALE_MAX = 1.5f
+const val REAR_UI_OFFSET_LIMIT = 0.75f
+
 enum class RearLyricSpacing(val multiplier: Float) {
     COMPACT(0.60f),
     NORMAL(0.95f),
@@ -57,6 +62,14 @@ data class RearScreenConfig(
     val lyricTheme: LyricTheme = LyricTheme.BLUR,
     val tokyoSceneTime: TokyoSceneTime = TokyoSceneTime.FOLLOW_SYSTEM,
     val tokyoSceneLandmark: TokyoSceneLandmark = TokyoSceneLandmark.CITY_WALK,
+    /** Foreground UI horizontal scale, clamped to 0.5..1.5. 1.0 is the stock layout. */
+    val uiScaleX: Float = 1f,
+    /** Foreground UI vertical scale, clamped to 0.5..1.5. 1.0 is the stock layout. */
+    val uiScaleY: Float = 1f,
+    /** Foreground UI horizontal offset as a fraction of screen width, clamped to ±0.75. */
+    val uiOffsetX: Float = 0f,
+    /** Foreground UI vertical offset as a fraction of screen height, clamped to ±0.75. */
+    val uiOffsetY: Float = 0f,
 )
 
 data class RearScreenResolvedAppearance(
@@ -128,12 +141,27 @@ object RearScreenCodec {
         .put("lyricTheme", config.lyricTheme.name)
         .put("tokyoSceneTime", config.tokyoSceneTime.name)
         .put("tokyoSceneLandmark", config.tokyoSceneLandmark.name)
+        .put("uiScaleX", config.uiScaleX.coerceIn(REAR_UI_SCALE_MIN, REAR_UI_SCALE_MAX))
+        .put("uiScaleY", config.uiScaleY.coerceIn(REAR_UI_SCALE_MIN, REAR_UI_SCALE_MAX))
+        .put("uiOffsetX", config.uiOffsetX.coerceIn(-REAR_UI_OFFSET_LIMIT, REAR_UI_OFFSET_LIMIT))
+        .put("uiOffsetY", config.uiOffsetY.coerceIn(-REAR_UI_OFFSET_LIMIT, REAR_UI_OFFSET_LIMIT))
         .toString()
 
     fun decode(raw: String?): RearScreenConfig {
         if (raw.isNullOrBlank()) return RearScreenConfig()
         val json = runCatching { JSONObject(raw) }.getOrNull() ?: return RearScreenConfig()
         val defaults = RearScreenConfig()
+        fun floatValue(key: String, fallback: Float, min: Float, max: Float): Float =
+            json.optDouble(key, fallback.toDouble()).toFloat()
+                .takeIf { it.isFinite() }
+                ?.coerceIn(min, max)
+                ?: fallback
+        // Older test builds stored one uniform uiScale; keep reading it as the migration path.
+        val legacyScale = floatValue("uiScale", defaults.uiScaleX, REAR_UI_SCALE_MIN, REAR_UI_SCALE_MAX)
+        val scaleX = floatValue("uiScaleX", legacyScale, REAR_UI_SCALE_MIN, REAR_UI_SCALE_MAX)
+        val scaleY = floatValue("uiScaleY", legacyScale, REAR_UI_SCALE_MIN, REAR_UI_SCALE_MAX)
+        val offsetX = floatValue("uiOffsetX", defaults.uiOffsetX, -REAR_UI_OFFSET_LIMIT, REAR_UI_OFFSET_LIMIT)
+        val offsetY = floatValue("uiOffsetY", defaults.uiOffsetY, -REAR_UI_OFFSET_LIMIT, REAR_UI_OFFSET_LIMIT)
         return RearScreenConfig(
             theme = json.optString("theme").let { name ->
                 PlayerTheme.entries.firstOrNull { it.name == name } ?: defaults.theme
@@ -172,6 +200,10 @@ object RearScreenCodec {
             tokyoSceneLandmark = json.optString("tokyoSceneLandmark").let { name ->
                 TokyoSceneLandmark.entries.firstOrNull { it.name == name } ?: defaults.tokyoSceneLandmark
             },
+            uiScaleX = scaleX,
+            uiScaleY = scaleY,
+            uiOffsetX = offsetX,
+            uiOffsetY = offsetY,
         )
     }
 }

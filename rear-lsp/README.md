@@ -1,10 +1,12 @@
 # AliveSrear
 
-**AliveSmusic 背屏系统播放页 · 独立 LSPosed 模块**
+**Aura Player 背屏界面（经 AliveSmusic）· 非官方 LSPosed 模块**
 
-独立的 LSPosed 模块，**不修改 AliveSmusic 主程序**。模块在
-`com.xiaomi.subscreencenter` 的系统音乐页 `MamlView` 上注入一套从 AliveSmusic
-背屏 UI 提取的 Compose 界面，并用当前活动 `MediaSession` 驱动它。
+独立、非官方的 LSPosed 模块，**不修改 AliveSmusic 主程序**，与 AliveSmusic、Aura Player
+官方没有隶属关系。背屏界面与视觉样式来自 [Aura Player](https://github.com/ColdP/AuraPlayer)，
+本模块通过 [AliveSmusic](https://github.com/1989930042-pixel/AliveSmusic) 提取这份
+Compose 界面，并在 `com.xiaomi.subscreencenter` 的系统音乐页 `MamlView` 上注入，用当前
+活动 `MediaSession` 驱动它。
 
 背屏实拍见 [根目录 README 的截图](../README.md#背屏截图)。
 
@@ -35,6 +37,8 @@
 - 主题与播放页设置：界面主题、歌词主题、AMOLED 纯黑、颜色模式、歌词大小、
   行距、翻译/发音、音量控件、左右滑动切歌、特殊效果等均由本设置页独立配置并实时同步；
   不再提供“主题跟随主屏幕”开关，不会反向覆盖你在这里选的外观。
+- 背屏预览与「界面边界」：设置页可用示例歌曲实时预览当前外观，切换控制 / 歌词 / AOD 画面；在预览上拖动移动、双指等比缩放，也可用滑杆分别调整界面宽度和高度，并允许界面延伸到摄像头遮挡区，支持重置。
+- 歌词时机滑杆归零时触发一次短震动。
 - 「息屏显示」：开启「简化息屏显示」时，背屏进入 AOD 显示封面和歌名；
   关闭时保持正常界面并让背屏保持点亮（耗电会增加）。
 - 「帧率限制」：AOD 和亮屏分开设置，可选跟随系统 / 30 / 45 / 60 / 90 / 120 帧。
@@ -114,7 +118,8 @@ LSPosed 日志过滤 `[AliveSmusicRear]`：
 
 ## 许可与致谢
 
-- 背屏 UI 提取自 [AliveSmusic](https://github.com/1989930042-pixel/AliveSmusic)，遵循
-  AGPL-3.0-or-later。
+- 背屏 UI 与视觉样式来自 [Aura Player](https://github.com/ColdP/AuraPlayer)（ColdP 及贡献者，
+  AGPL-3.0-or-later）；本模块通过 [AliveSmusic](https://github.com/1989930042-pixel/AliveSmusic)
+  （Aura Player 的二次修改版本，AGPL-3.0-or-later）提取。
 - 音乐白名单的定位方式参考了 [REAREye](https://github.com/killerprojecte/REAREye)（GPL-3.0）。
 - 界面组件使用 [Miuix](https://github.com/compose-miuix-ui/miuix)（Apache-2.0）。

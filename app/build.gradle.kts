@@ -81,7 +81,7 @@ android {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // 没有正式 keystore 时回落到 debug 签名：assembleRelease 产出的包可直接安装验证，
-            // 只是不能上架。与 /Volumes/szy/YJappV6 的做法保持一致。
+            // 只是不能上架。
             signingConfig = if (hasReleaseSigning) {
                 signingConfigs.getByName("release")
             } else {

@@ -343,9 +343,9 @@ class RearUiHostView(
                 rearConfig.showFps,
                 physicalAod,
             ) {
-                // Disabling the simplified UI keeps the normal player visible; the frame cap
-                // still follows the back-screen AOD state, regardless of that switch.
-                keepScreenOn = !rearConfig.useAod
+                // Never force the back panel awake. Screen sleep/AOD is left to the host;
+                // the simplified UI switch only changes what is rendered while the host is in AOD.
+                keepScreenOn = false
                 fpsView.visibility = if (rearConfig.showFps) View.VISIBLE else View.GONE
                 val cap = if (physicalAod) {
                     rearConfig.aodFrameRateCap

@@ -575,7 +575,7 @@ private fun MainSettingsPage(
                     SettingsSection("息屏与性能") {
                         SettingsSwitchPreference(
                             title = "简化息屏显示",
-                            summary = "开启后息屏只显示封面和歌名；关闭后保持正常界面并让背屏常亮",
+                            summary = "开启后息屏只显示封面和歌名；关闭后息屏时保持正常界面",
                             checked = rearConfig.useAod,
                             icon = MiuixIcons.Symbol.Sleep.toImageVector(),
                             accent = BadgeIndigo,

@@ -17,6 +17,8 @@ import btm.m.auraplayer.RearHistory
 import btm.m.auraplayer.data.Song
 import btm.m.auraplayer.lyrics.LyricLine
 import btm.m.auraplayer.lyrics.LyricParse
+import btm.m.auraplayer.rearui.RearLivePreviewCodec
+import btm.m.auraplayer.rearui.RearLivePreviewSnapshot
 import btm.m.auraplayer.rearui.RearModuleConfig
 import de.robv.android.xposed.XposedBridge
 import java.io.File
@@ -53,7 +55,19 @@ internal class RearMediaHub(
     private val artworkPending = HashSet<String>()
     private val artworkFailures = HashSet<String>()
     private val lyricsCache = HashMap<String, List<LyricLine>>()
-    private val lyricsPending = HashSet<String>()
+    private val rawLyricsCache = HashMap<String, RawLyrics>()
+    private var currentRawLyrics: RawLyrics? = null
+    private var lyricRequestGeneration = 0L
+    private var lyricWaiting = false
+    private var lyricRequestStartedAt = 0L
+    private var lyricNextRetryAt = 0L
+    private var lyricRetryAttempts = 0
+
+    private data class RawLyrics(
+        val lrc: String,
+        val translation: String?,
+        val roma: String?,
+    )
 
     private val activeListener = MediaSessionManager.OnActiveSessionsChangedListener { sessions ->
         select(sessions.orEmpty())
@@ -62,6 +76,7 @@ internal class RearMediaHub(
     private val positionTicker = object : Runnable {
         override fun run() {
             updatePosition()
+            maybeRetryLyrics()
             mainHandler.postDelayed(this, 200L)
         }
     }
@@ -195,9 +210,11 @@ internal class RearMediaHub(
 
         if (songChanged) {
             log("track '$title' / '$artist' keys=${metadata.keySet()}")
+            resetLyricRetryState()
             model.history = RearHistory(model.history.revision + 1)
             model.lyrics = emptyList()
             model.lyricsLoading = false
+            currentRawLyrics = null
             requestAutoLyricsForCurrent()
         }
 
@@ -207,6 +224,90 @@ internal class RearMediaHub(
         ) {
             requestArtwork(songKey, rawArtwork)
         }
+        publishLivePreview()
+    }
+
+    /**
+     * Mirrors the real player state into the settings-page preview. The provider stores a small
+     * plain snapshot; the settings preview reconstructs its own view model from it.
+     */
+    private fun publishLivePreview() {
+        val song = model.current
+        val raw = currentRawLyrics
+        val snapshot = RearLivePreviewSnapshot(
+            title = song?.title.orEmpty(),
+            artist = song?.artist.orEmpty(),
+            durationMs = model.duration,
+            positionMs = model.position,
+            playing = model.playing,
+            anchorElapsedMs = SystemClock.elapsedRealtime(),
+            artworkKey = song?.artwork.orEmpty(),
+            lyricsLrc = raw?.lrc.orEmpty(),
+            lyricsTranslation = raw?.translation.orEmpty(),
+            lyricsRoma = raw?.roma.orEmpty(),
+        )
+        RearDataClient.publishLivePreview(
+            context = context,
+            snapshotJson = RearLivePreviewCodec.encode(snapshot),
+            artworkSourceUri = song?.artwork.orEmpty(),
+        )
+    }
+
+    private fun resetLyricRetryState() {
+        lyricRequestGeneration++
+        lyricWaiting = false
+        lyricRequestStartedAt = 0L
+        lyricNextRetryAt = 0L
+        lyricRetryAttempts = 0
+    }
+
+    private fun lyricRetryDelayMs(attempt: Int): Long = when (attempt) {
+        1 -> 2_000L
+        2 -> 5_000L
+        3 -> 15_000L
+        else -> 30_000L
+    }
+
+    private fun scheduleLyricRetry(songKey: String) {
+        if (currentSongKey != songKey) return
+        lyricWaiting = false
+        if (lyricRetryAttempts >= LYRIC_MAX_RETRIES) {
+            lyricNextRetryAt = Long.MAX_VALUE
+            log("lyrics retries exhausted for '$currentTitle'")
+            return
+        }
+        lyricRetryAttempts++
+        val delay = lyricRetryDelayMs(lyricRetryAttempts)
+        lyricNextRetryAt = SystemClock.elapsedRealtime() + delay
+        log("lyrics retry $lyricRetryAttempts/$LYRIC_MAX_RETRIES in ${delay}ms for '$currentTitle'")
+    }
+
+    /**
+     * Runs from the 200ms media ticker. It detects a provider call that never came back (the
+     * old single-thread executor could stay blocked forever behind such a call), invalidates
+     * that generation, and re-requests the current song with short backoff.
+     */
+    private fun maybeRetryLyrics() {
+        val songKey = currentSongKey ?: return
+        if (currentTitle.isBlank()) return
+        if (model.lyrics.isNotEmpty()) return
+        if (moduleConfig.autoSearchOnlySelected &&
+            !moduleConfig.autoSearchApps.contains(currentPackage)
+        ) return
+        val now = SystemClock.elapsedRealtime()
+        if (lyricWaiting) {
+            if (now - lyricRequestStartedAt < LYRIC_REQUEST_TIMEOUT_MS) return
+            lyricWaiting = false
+            lyricRequestGeneration++
+            model.lyricsLoading = false
+            log("lyrics request timed out for '$currentTitle'")
+            scheduleLyricRetry(songKey)
+            return
+        }
+        if (model.lyricsLoading) return
+        if (now < lyricNextRetryAt || lyricRetryAttempts >= LYRIC_MAX_RETRIES) return
+        model.lyricsLoading = true
+        requestAutoLyricsForCurrent()
     }
 
     fun updateModuleConfig(config: RearModuleConfig) {
@@ -214,30 +315,57 @@ internal class RearMediaHub(
         moduleConfig = config
         val filterChanged = old.autoSearchOnlySelected != config.autoSearchOnlySelected ||
             old.autoSearchApps != config.autoSearchApps
-        if (!filterChanged) return
+        val sourceChanged = old.lyricSource != config.lyricSource
+        val retryRequested = old.lyricSearchRevision != config.lyricSearchRevision
+        if (!filterChanged && !sourceChanged && !retryRequested) return
+        resetLyricRetryState()
+        if (sourceChanged || retryRequested) {
+            lyricsCache.clear()
+            rawLyricsCache.clear()
+            currentRawLyrics = null
+            model.lyrics = emptyList()
+            model.lyricsLoading = false
+            log(
+                "lyric source/retry changed (${config.lyricSource}, " +
+                    "rev=${config.lyricSearchRevision})",
+            )
+            requestAutoLyricsForCurrent(force = true)
+            publishLivePreview()
+            return
+        }
         model.lyrics = emptyList()
         model.lyricsLoading = false
+        currentRawLyrics = null
         log("auto search apps changed (${config.autoSearchApps.size} selected, only=${config.autoSearchOnlySelected})")
         requestAutoLyricsForCurrent()
+        publishLivePreview()
     }
 
-    private fun requestAutoLyricsForCurrent() {
+    private fun requestAutoLyricsForCurrent(force: Boolean = false) {
         val key = currentSongKey ?: return
         if (currentTitle.isBlank()) return
         if (moduleConfig.autoSearchOnlySelected && !moduleConfig.autoSearchApps.contains(currentPackage)) {
             model.lyrics = emptyList()
             model.lyricsLoading = false
+            currentRawLyrics = null
+            resetLyricRetryState()
             log("auto lyrics skipped for $currentPackage (not in selected apps)")
+            publishLivePreview()
             return
         }
-        val cached = lyricsCache[key]
-        if (cached != null) {
-            model.lyrics = cached
-            model.lyricsLoading = false
-            return
+        if (!force) {
+            val cached = lyricsCache[key]
+            if (cached != null) {
+                resetLyricRetryState()
+                model.lyrics = cached
+                model.lyricsLoading = false
+                currentRawLyrics = rawLyricsCache[key]
+                publishLivePreview()
+                return
+            }
         }
         model.lyricsLoading = true
-        requestLyrics(key, currentTitle, currentArtist, currentDuration)
+        requestLyrics(key, currentTitle, currentArtist, currentDuration, force)
     }
 
     private fun extractArtworkUri(metadata: MediaMetadata): String {
@@ -293,13 +421,29 @@ internal class RearMediaHub(
         if (currentSongKey != songKey) return
         val song = model.current ?: return
         model.current = song.copy(artwork = artwork)
+        publishLivePreview()
     }
 
-    private fun requestLyrics(songKey: String, title: String, artist: String, durationMs: Long) {
-        if (lyricsPending.contains(songKey)) return
-        lyricsPending.add(songKey)
-        RearDataClient.fetchLyrics(context, title, artist, durationMs) { reply ->
-            lyricsPending.remove(songKey)
+    private fun requestLyrics(
+        songKey: String,
+        title: String,
+        artist: String,
+        durationMs: Long,
+        force: Boolean = false,
+    ) {
+        val generation = ++lyricRequestGeneration
+        lyricWaiting = true
+        lyricRequestStartedAt = SystemClock.elapsedRealtime()
+        RearDataClient.fetchLyrics(
+            context = context,
+            title = title,
+            artist = artist,
+            durationMs = durationMs,
+            source = moduleConfig.lyricSource.name,
+            bypassCache = force,
+        ) { reply ->
+            if (generation != lyricRequestGeneration) return@fetchLyrics
+            lyricWaiting = false
             if (moduleConfig.autoSearchOnlySelected && !moduleConfig.autoSearchApps.contains(currentPackage)) {
                 if (currentSongKey == songKey) model.lyricsLoading = false
                 return@fetchLyrics
@@ -307,7 +451,16 @@ internal class RearMediaHub(
             val lrc = reply.lrc
             if (lrc.isNullOrBlank()) {
                 log("lyrics not found for '$title' / '$artist': ${reply.error}")
-                if (currentSongKey == songKey) model.lyricsLoading = false
+                if (currentSongKey == songKey) {
+                    model.lyricsLoading = false
+                    currentRawLyrics = null
+                    RearDataClient.reportLyricStatus(
+                        context, title, artist, null, 0, 0, false,
+                        reply.error ?: "未找到歌词",
+                    )
+                    publishLivePreview()
+                    scheduleLyricRetry(songKey)
+                }
                 return@fetchLyrics
             }
             val parsed = runCatching {
@@ -315,14 +468,36 @@ internal class RearMediaHub(
             }.onFailure { log("lyrics parse failed: ${it.stackTraceToString()}") }.getOrNull().orEmpty()
             if (parsed.isNotEmpty()) {
                 lyricsCache[songKey] = parsed
+                rawLyricsCache[songKey] = RawLyrics(lrc, reply.translation, reply.roma)
                 val wordLines = parsed.count { it.hasWordTiming() }
-                log("lyrics loaded (${parsed.size} lines, $wordLines word-timed, ${reply.source})")
+                log(
+                    "lyrics loaded (${parsed.size} lines, $wordLines word-timed, " +
+                        "${reply.source}${if (reply.cached) ", cached" else ""})",
+                )
+                if (currentSongKey == songKey) {
+                    currentRawLyrics = rawLyricsCache[songKey]
+                    RearDataClient.reportLyricStatus(
+                        context, title, artist, reply.source, wordLines, parsed.size, reply.cached,
+                    )
+                }
             } else {
                 log("lyrics parse returned no lines (${reply.source})")
+                if (currentSongKey == songKey) {
+                    currentRawLyrics = null
+                    RearDataClient.reportLyricStatus(
+                        context, title, artist, null, 0, 0, false, "歌词解析失败",
+                    )
+                    scheduleLyricRetry(songKey)
+                }
             }
             if (currentSongKey == songKey) {
                 model.lyrics = parsed
                 model.lyricsLoading = false
+                if (parsed.isNotEmpty()) {
+                    lyricRetryAttempts = 0
+                    lyricNextRetryAt = 0L
+                }
+                publishLivePreview()
             }
         }
     }
@@ -330,11 +505,19 @@ internal class RearMediaHub(
     private fun updatePlaybackState(controller: MediaController) {
         val state = controller.playbackState ?: return
         lastPlaybackState = state
+        val wasPlaying = model.playing
         model.playing = state.state == PlaybackState.STATE_PLAYING
         model.playbackRequested = state.state == PlaybackState.STATE_PLAYING ||
             state.state == PlaybackState.STATE_BUFFERING ||
             state.state == PlaybackState.STATE_CONNECTING
         updatePosition()
+        if (model.playing && !wasPlaying && currentSongKey != null && model.lyrics.isEmpty()) {
+            // A transport pause/resume is a cheap, natural retry point for a previously failed
+            // (or stalled) lyric lookup without hammering the providers while paused.
+            lyricRetryAttempts = 0
+            if (!lyricWaiting) lyricNextRetryAt = SystemClock.elapsedRealtime()
+        }
+        publishLivePreview()
     }
 
     private fun updatePosition() {
@@ -358,6 +541,9 @@ internal class RearMediaHub(
     }
 
     private fun clear() {
+        resetLyricRetryState()
+        currentRawLyrics = null
+        rawLyricsCache.clear()
         lastPlaybackState = null
         currentSongKey = null
         currentPackage = ""
@@ -371,6 +557,7 @@ internal class RearMediaHub(
         model.duration = 0L
         model.lyrics = emptyList()
         model.lyricsLoading = false
+        publishLivePreview()
     }
 
     private fun log(message: String) {
@@ -380,5 +567,7 @@ internal class RearMediaHub(
 
     companion object {
         private const val TAG = "[AliveSmusicRear]"
+        private const val LYRIC_REQUEST_TIMEOUT_MS = 45_000L
+        private const val LYRIC_MAX_RETRIES = 5
     }
 }

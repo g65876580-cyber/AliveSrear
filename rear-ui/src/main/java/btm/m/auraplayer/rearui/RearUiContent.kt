@@ -29,6 +29,7 @@ fun RearUiContent(
     model: AuraViewModel,
     isAodMode: Boolean,
     onExit: () -> Unit = {},
+    backgroundOnly: Boolean = false,
 ) {
     val app = LocalContext.current.applicationContext as AuraApplication
     val settings = app.settings.value
@@ -64,6 +65,7 @@ fun RearUiContent(
                 isAodMode = isAodMode,
                 lyricFont = lyricFont,
                 onExit = onExit,
+                backgroundOnly = backgroundOnly,
             )
         }
     }

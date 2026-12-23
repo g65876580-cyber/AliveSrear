@@ -3,6 +3,7 @@ package btm.m.alivesmusic.rearhook
 
 import android.util.Log
 import btm.m.auraplayer.lyrics.RearQqLyrics
+import btm.m.auraplayer.rearui.RearLyricSource
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -33,20 +34,65 @@ internal object RearLyricSearch {
     private const val USER_AGENT =
         "Mozilla/5.0 (Linux; Android 17) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
 
-    fun search(title: String, artist: String, durationMs: Long): Result? {
+    fun search(
+        title: String,
+        artist: String,
+        durationMs: Long,
+        preferredSource: RearLyricSource = RearLyricSource.AUTO,
+    ): Result? {
         val t = title.trim()
         val a = artist.trim()
         if (t.isEmpty()) return null
-        val qq = runCatching { qq(t, a, durationMs) }
-            .onFailure { Log.i(TAG, "qq lyric failed: ${it.message}") }
-            .getOrNull()
-        if (qq != null) return qq
-        return runCatching { netease(t, a, durationMs) }
-            .onFailure { Log.i(TAG, "netease lyric failed: ${it.message}") }
-            .getOrNull()
-            ?: runCatching { lrclib(t, a, durationMs) }
+        val tryQq = preferredSource == RearLyricSource.AUTO || preferredSource == RearLyricSource.QQ
+        val tryNetease = preferredSource == RearLyricSource.AUTO || preferredSource == RearLyricSource.NETEASE
+        val tryLrclib = preferredSource == RearLyricSource.AUTO || preferredSource == RearLyricSource.LRCLIB
+        if (tryQq) {
+            val qq = runCatching { qq(t, a, durationMs) }
+                .onFailure { Log.i(TAG, "qq lyric failed: ${it.message}") }
+                .getOrNull()
+            if (qq != null) return qq
+            if (a.isNotBlank()) {
+                val titleOnly = runCatching { qq(t, "", durationMs) }
+                    .onFailure { Log.i(TAG, "qq title-only lyric failed: ${it.message}") }
+                    .getOrNull()
+                if (titleOnly != null) {
+                    Log.i(TAG, "qq title-only fallback matched")
+                    return titleOnly
+                }
+            }
+        }
+        if (tryNetease) {
+            val netease = runCatching { netease(t, a, durationMs) }
+                .onFailure { Log.i(TAG, "netease lyric failed: ${it.message}") }
+                .getOrNull()
+            if (netease != null) return netease
+            if (a.isNotBlank()) {
+                val titleOnly = runCatching { netease(t, "", durationMs) }
+                    .onFailure { Log.i(TAG, "netease title-only lyric failed: ${it.message}") }
+                    .getOrNull()
+                if (titleOnly != null) {
+                    Log.i(TAG, "netease title-only fallback matched")
+                    return titleOnly
+                }
+            }
+        }
+        if (tryLrclib) {
+            val lrclib = runCatching { lrclib(t, a, durationMs) }
                 .onFailure { Log.i(TAG, "lrclib lyric failed: ${it.message}") }
                 .getOrNull()
+            if (lrclib != null) return lrclib
+            if (a.isNotBlank()) {
+                val titleOnly = runCatching { lrclib(t, "", durationMs) }
+                    .onFailure { Log.i(TAG, "lrclib title-only lyric failed: ${it.message}") }
+                    .getOrNull()
+                if (titleOnly != null) {
+                    Log.i(TAG, "lrclib title-only fallback matched")
+                    return titleOnly
+                }
+            }
+            return null
+        }
+        return null
     }
 
     private fun qq(title: String, artist: String, durationMs: Long): Result? {
@@ -118,10 +164,14 @@ internal object RearLyricSearch {
 
     private fun lrclib(title: String, artist: String, durationMs: Long): Result? {
         val track = URLEncoder.encode(title, "UTF-8")
-        val artistName = URLEncoder.encode(artist, "UTF-8")
-        val headers = mapOf("User-Agent" to "AliveSrear/0.1.2 (Android)")
+        val headers = mapOf("User-Agent" to "AliveSrear/0.1.3 (Android)")
+        val artistParam = if (artist.isNotBlank()) {
+            "&artist_name=" + URLEncoder.encode(artist, "UTF-8")
+        } else {
+            ""
+        }
         var json = httpGet(
-            "https://lrclib.net/api/search?track_name=$track&artist_name=$artistName",
+            "https://lrclib.net/api/search?track_name=$track$artistParam",
             headers,
         )
         var array = json?.let { JSONArray(it) } ?: return null

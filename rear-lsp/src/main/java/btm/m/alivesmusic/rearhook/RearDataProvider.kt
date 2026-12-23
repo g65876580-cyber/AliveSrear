@@ -10,6 +10,9 @@ import android.os.ParcelFileDescriptor
 import android.util.Log
 import btm.m.auraplayer.rear.RearScreenCodec
 import btm.m.auraplayer.rear.RearScreenSettings
+import btm.m.auraplayer.rearui.RearHostStatusStore
+import btm.m.auraplayer.rearui.RearLivePreviewStore
+import btm.m.auraplayer.rearui.RearLyricSource
 import btm.m.auraplayer.rearui.RearModuleConfigCodec
 import btm.m.auraplayer.rearui.RearModuleSettings
 import btm.m.auraplayer.rearui.RearSyncContract
@@ -23,6 +26,10 @@ import java.io.File
 class RearDataProvider : ContentProvider() {
     override fun onCreate(): Boolean = true
 
+    private val lyricCache: RearLyricCache by lazy {
+        RearLyricCache(requireNotNull(context).applicationContext)
+    }
+
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
         val context = context
         return runCatching {
@@ -30,6 +37,9 @@ class RearDataProvider : ContentProvider() {
                 "lyrics" -> lyrics(extras)
                 "artwork" -> artwork(context, extras)
                 "settings" -> settings(context)
+                "hostLoaded" -> hostLoaded(context)
+                "lyricStatus" -> lyricStatus(context, extras)
+                "livePreview" -> livePreview(context, extras)
                 else -> failure("unknown method: $method")
             }
         }.getOrElse {
@@ -42,15 +52,68 @@ class RearDataProvider : ContentProvider() {
         val title = extras?.getString("title").orEmpty()
         val artist = extras?.getString("artist").orEmpty()
         val durationMs = extras?.getLong("durationMs", 0L) ?: 0L
-        val result = RearLyricSearch.search(title, artist, durationMs)
-            ?: return failure("no lyrics")
-        Log.i(TAG, "lyrics found by ${result.source} for $title (${result.wordMarks} word marks)")
-        return Bundle().apply {
+        val preferredSource = extras?.getString("source")?.let { name ->
+            RearLyricSource.entries.firstOrNull { it.name == name }
+        } ?: RearLyricSource.AUTO
+        val bypassCache = extras?.getBoolean("bypassCache", false) == true
+        if (!bypassCache) {
+            lyricCache.get(title, artist)?.let { cached ->
+                Log.i(TAG, "lyrics cache hit (${cached.source}) for $title")
+                return lyricBundle(cached, cached = true)
+            }
+        }
+        val result = RearLyricSearch.search(title, artist, durationMs, preferredSource)
+        if (result != null) {
+            lyricCache.put(title, artist, result)
+            Log.i(TAG, "lyrics found by ${result.source} for $title (${result.wordMarks} word marks)")
+            return lyricBundle(result, cached = false)
+        }
+        if (!bypassCache) {
+            lyricCache.get(title, artist)?.let { cached ->
+                Log.i(TAG, "lyrics network failed; cache fallback (${cached.source}) for $title")
+                return lyricBundle(cached, cached = true)
+            }
+        }
+        return failure("no lyrics")
+    }
+
+    private fun lyricBundle(result: RearLyricSearch.Result, cached: Boolean): Bundle =
+        Bundle().apply {
             putString("lrc", result.lrc)
             putString("translation", result.translation)
             putString("roma", result.roma)
             putString("source", result.source)
+            putBoolean("cached", cached)
         }
+
+    private fun hostLoaded(context: android.content.Context?): Bundle {
+        val appContext = context?.applicationContext ?: return failure("no context")
+        val versionName = runCatching {
+            appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName
+        }.getOrNull().orEmpty()
+        RearHostStatusStore(appContext).markHostLoaded(versionName)
+        Log.i(TAG, "host loaded report: module $versionName")
+        return Bundle().apply { putBoolean("ok", true) }
+    }
+
+    private fun lyricStatus(context: android.content.Context?, extras: Bundle?): Bundle {
+        val appContext = context?.applicationContext ?: return failure("no context")
+        val store = RearHostStatusStore(appContext)
+        val title = extras?.getString("title").orEmpty()
+        val artist = extras?.getString("artist").orEmpty()
+        if (extras?.getBoolean("ok", false) == true) {
+            store.markLyricResult(
+                title = title,
+                artist = artist,
+                source = extras.getString("source").orEmpty(),
+                wordLines = extras.getInt("wordLines", 0),
+                lineCount = extras.getInt("lineCount", 0),
+                fromCache = extras.getBoolean("cached", false),
+            )
+        } else {
+            store.markLyricFailure(title, artist, extras?.getString("error").orEmpty().ifBlank { "未找到歌词" })
+        }
+        return Bundle().apply { putBoolean("ok", true) }
     }
 
     private fun artwork(context: android.content.Context?, extras: Bundle?): Bundle {
@@ -59,6 +122,17 @@ class RearDataProvider : ContentProvider() {
         val bytes = RearArtworkSearch.fetch(context ?: return failure("no context"), rawUri)
             ?: return failure("artwork unavailable")
         return Bundle().apply { putByteArray("bytes", bytes) }
+    }
+
+    private fun livePreview(context: android.content.Context?, extras: Bundle?): Bundle {
+        val appContext = context?.applicationContext ?: return failure("no context")
+        val raw = extras?.getString("snapshot") ?: return failure("no snapshot")
+        RearLivePreviewStore(appContext).publish(
+            raw = raw,
+            artworkBytes = extras.getByteArray("artwork"),
+            artworkSource = extras.getString("artworkSource").orEmpty(),
+        )
+        return Bundle().apply { putBoolean("ok", true) }
     }
 
     private fun settings(context: android.content.Context?): Bundle {

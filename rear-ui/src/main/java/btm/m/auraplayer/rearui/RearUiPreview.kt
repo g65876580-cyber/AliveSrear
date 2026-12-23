@@ -5,19 +5,27 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Point
 import android.hardware.display.DisplayManager
+import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.Display
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -30,8 +38,10 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import btm.m.auraplayer.AuraApplication
 import btm.m.auraplayer.AuraViewModel
+import btm.m.auraplayer.RearHistory
 import btm.m.auraplayer.data.Song
 import btm.m.auraplayer.lyrics.LyricLine
+import btm.m.auraplayer.lyrics.LyricParse
 import btm.m.auraplayer.rear.LocalRearSafeInsetsOverride
 import btm.m.auraplayer.rear.REAR_UI_OFFSET_LIMIT
 import btm.m.auraplayer.rear.REAR_UI_SCALE_MAX
@@ -40,6 +50,7 @@ import btm.m.auraplayer.rear.RearCutoutRect
 import btm.m.auraplayer.rear.RearSafeInsetsPx
 import btm.m.auraplayer.rear.RearScreenConfig
 import btm.m.auraplayer.rear.RearScreenDevice
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 internal enum class RearUiPreviewMode { CONTROL, LYRICS, AOD }
@@ -57,9 +68,11 @@ private val PreviewSampleTitles = listOf(
 )
 
 /**
- * Renders the real rear-screen player with the current module settings and sample media.
- * The internal density is chosen so the preview has the same dp layout as the physical rear
- * screen, then scales to the available width. It never touches the active MediaSession.
+ * Renders the real rear-screen player with the current module settings. It shows a sample song
+ * when nothing is active, and mirrors the actual song/artwork/lyrics/position from the injected
+ * host when there is a current media session (including while paused). The internal density is
+ * chosen so the preview has the same dp layout as the physical rear screen, then scales to the
+ * available width. It never touches the active MediaSession.
  */
 @Composable
 internal fun RearUiPreview(
@@ -73,66 +86,122 @@ internal fun RearUiPreview(
         AuraApplication().apply { attachHost(context.applicationContext) }
     }
     val model = remember(context) { previewModel(context) }
+    val sampleLyrics = remember(context) { previewLyrics() }
+    val liveStore = remember(context) { RearLivePreviewStore(context) }
+    var liveSnapshot by remember { mutableStateOf(liveStore.current()) }
+    DisposableEffect(liveStore) {
+        val dispose = liveStore.observe { liveSnapshot = liveStore.current() }
+        liveSnapshot = liveStore.current()
+        onDispose { dispose() }
+    }
+    LaunchedEffect(liveSnapshot) {
+        val snapshot = liveSnapshot
+        if (snapshot == null || !snapshot.isLive) {
+            applySamplePreview(model, context, sampleLyrics)
+            return@LaunchedEffect
+        }
+        val lyrics = runCatching {
+            LyricParse.parse(
+                snapshot.lyricsLrc,
+                snapshot.lyricsTranslation.takeIf { it.isNotBlank() },
+                snapshot.lyricsRoma.takeIf { it.isNotBlank() },
+            )
+        }.getOrNull().orEmpty()
+        val songChanged = model.current?.title != snapshot.title || model.current?.artist != snapshot.artist
+        model.current = Song(
+            id = "${snapshot.title}|${snapshot.artist}".hashCode().toLong(),
+            title = snapshot.title,
+            artist = snapshot.artist,
+            artwork = snapshot.artworkUri,
+        )
+        model.duration = snapshot.durationMs
+        model.playing = snapshot.playing
+        model.playbackRequested = snapshot.playing
+        model.lyrics = lyrics
+        model.lyricsLoading = false
+        if (songChanged) model.history = RearHistory(model.history.revision + 1)
+        fun anchoredPosition(): Long {
+            val elapsed = (SystemClock.elapsedRealtime() - snapshot.anchorElapsedMs).coerceAtLeast(0L)
+            val position = snapshot.positionMs + if (snapshot.playing) elapsed else 0L
+            return position.coerceIn(0L, snapshot.durationMs.coerceAtLeast(0L))
+        }
+        model.position = anchoredPosition()
+        if (snapshot.playing) {
+            while (true) {
+                delay(100L)
+                model.position = anchoredPosition()
+            }
+        }
+    }
     val previewContext = remember(context, previewApp) {
         PreviewApplicationContext(context, previewApp)
     }
     SideEffect { previewApp.rearScreen.state.value = config }
     LaunchedEffect(Unit) { AuraImageLoader.install() }
 
-    BoxWithConstraints(
-        modifier = modifier.aspectRatio(metrics.aspectRatio),
-    ) {
+    BoxWithConstraints(modifier = modifier) {
         val outerDensity = LocalDensity.current
         val previewWidthPx = with(outerDensity) { maxWidth.toPx() }.coerceAtLeast(1f)
         val innerDensity = Density(
             density = (previewWidthPx / metrics.widthDp).coerceAtLeast(0.1f),
             fontScale = 1f,
         )
+        val safePadding = rememberPreviewSafePadding(metrics)
         CompositionLocalProvider(
             LocalDensity provides innerDensity,
             LocalContext provides previewContext,
             LocalRearUiPreviewMode provides mode,
         ) {
-            val density = LocalDensity.current
-            val safePadding = remember(metrics) {
-                // computeSafeInsetsPx works in real panel pixels. Convert the resulting
-                // screen insets with the *screen* density, not the preview's inner
-                // density, or the preview UI shifts left of its crop frame.
-                val extra = (10f * metrics.density).roundToInt()
-                val insets = if (metrics.hasCutout) {
-                    RearScreenDevice.computeSafeInsetsPx(
-                        screenWidthPx = metrics.widthPx,
-                        screenHeightPx = metrics.heightPx,
-                        safeLeft = metrics.safeLeftPx,
-                        safeTop = metrics.safeTopPx,
-                        safeRight = metrics.safeRightPx,
-                        safeBottom = metrics.safeBottomPx,
-                        boundingRects = metrics.cutoutRects,
-                        extraMarginPx = extra,
-                    )
-                } else {
-                    RearSafeInsetsPx(extra, extra, extra, extra)
-                }
-                val screenDensity = metrics.density
-                PaddingValues(
-                    start = (insets.left / screenDensity).dp,
-                    top = (insets.top / screenDensity).dp,
-                    end = (insets.right / screenDensity).dp,
-                    bottom = (insets.bottom / screenDensity).dp,
-                )
-            }
-            CompositionLocalProvider(LocalRearSafeInsetsOverride provides safePadding) {
-                RearUiContent(
-                    model = model,
-                    isAodMode = mode == RearUiPreviewMode.AOD,
-                )
-                if (metrics.hasCutout) {
-                    CameraCutoutOverlay(metrics)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(metrics.aspectRatio),
+                ) {
+                    CompositionLocalProvider(LocalRearSafeInsetsOverride provides safePadding) {
+                        RearUiContent(
+                            model = model,
+                            isAodMode = mode == RearUiPreviewMode.AOD,
+                        )
+                        if (metrics.hasCutout) {
+                            CameraCutoutOverlay(metrics)
+                        }
+                    }
                 }
             }
         }
     }
 }
+
+@Composable
+private fun rememberPreviewSafePadding(metrics: RearPreviewMetrics): PaddingValues =
+    remember(metrics) {
+        // computeSafeInsetsPx works in real panel pixels. Convert the resulting
+        // screen insets with the *screen* density, not the preview's inner
+        // density, or the preview UI shifts left of its crop frame.
+        val extra = (10f * metrics.density).roundToInt()
+        val insets = if (metrics.hasCutout) {
+            RearScreenDevice.computeSafeInsetsPx(
+                screenWidthPx = metrics.widthPx,
+                screenHeightPx = metrics.heightPx,
+                safeLeft = metrics.safeLeftPx,
+                safeTop = metrics.safeTopPx,
+                safeRight = metrics.safeRightPx,
+                safeBottom = metrics.safeBottomPx,
+                boundingRects = metrics.cutoutRects,
+                extraMarginPx = extra,
+            )
+        } else {
+            RearSafeInsetsPx(extra, extra, extra, extra)
+        }
+        val screenDensity = metrics.density
+        PaddingValues(
+            start = (insets.left / screenDensity).dp,
+            top = (insets.top / screenDensity).dp,
+            end = (insets.right / screenDensity).dp,
+            bottom = (insets.bottom / screenDensity).dp,
+        )
+    }
 
 @Composable
 private fun CameraCutoutOverlay(metrics: RearPreviewMetrics) {
@@ -168,20 +237,27 @@ private class PreviewApplicationContext(
 }
 
 private fun previewModel(context: Context): AuraViewModel {
-    val packageName = context.packageName
-    val artwork = "android.resource://$packageName/${R.drawable.alives_rear_logo}"
-    return AuraViewModel().apply {
-        current = Song(
-            id = 1L,
-            title = "AliveSrear",
-            artist = "背屏音乐预览",
-            artwork = artwork,
-        )
-        duration = 180_000L
-        position = 4_200L
-        playing = true
-        lyrics = previewLyrics()
-    }
+    return AuraViewModel().apply { applySamplePreview(this, context, previewLyrics()) }
+}
+
+private fun applySamplePreview(
+    model: AuraViewModel,
+    context: Context,
+    lyrics: List<LyricLine>,
+) {
+    val artwork = "android.resource://${context.packageName}/${R.drawable.alives_rear_logo}"
+    model.current = Song(
+        id = 1L,
+        title = "AliveSrear",
+        artist = "背屏音乐预览",
+        artwork = artwork,
+    )
+    model.duration = 180_000L
+    model.position = 4_200L
+    model.playing = true
+    model.playbackRequested = true
+    model.lyrics = lyrics
+    model.lyricsLoading = false
 }
 
 private fun previewLyrics(): List<LyricLine> {

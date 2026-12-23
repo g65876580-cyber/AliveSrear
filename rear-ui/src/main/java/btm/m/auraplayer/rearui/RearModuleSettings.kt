@@ -8,15 +8,28 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 
+enum class RearLyricSource {
+    AUTO,
+    QQ,
+    NETEASE,
+    LRCLIB,
+}
+
 data class RearModuleConfig(
     val autoSearchOnlySelected: Boolean = false,
     val autoSearchApps: Set<String> = emptySet(),
+    /** AUTO keeps the built-in word-timing-first order; the others restrict the search to one source. */
+    val lyricSource: RearLyricSource = RearLyricSource.AUTO,
+    /** Bumped by the settings UI to ask the host to search the current song again. */
+    val lyricSearchRevision: Long = 0L,
 )
 
 object RearModuleConfigCodec {
     fun encode(config: RearModuleConfig): String = JSONObject()
         .put("autoSearchOnlySelected", config.autoSearchOnlySelected)
         .put("autoSearchApps", JSONArray(config.autoSearchApps.sorted()))
+        .put("lyricSource", config.lyricSource.name)
+        .put("lyricSearchRevision", config.lyricSearchRevision)
         .toString()
 
     fun decode(raw: String?): RearModuleConfig {
@@ -32,6 +45,10 @@ object RearModuleConfigCodec {
         return RearModuleConfig(
             autoSearchOnlySelected = json.optBoolean("autoSearchOnlySelected", defaults.autoSearchOnlySelected),
             autoSearchApps = apps,
+            lyricSource = json.optString("lyricSource").let { name ->
+                RearLyricSource.entries.firstOrNull { it.name == name } ?: defaults.lyricSource
+            },
+            lyricSearchRevision = json.optLong("lyricSearchRevision", defaults.lyricSearchRevision),
         )
     }
 }

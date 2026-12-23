@@ -23,8 +23,12 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.overscroll
+import androidx.compose.foundation.rememberOverscrollEffect
+import androidx.compose.foundation.withoutVisualEffect
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,20 +36,30 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,11 +69,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -67,6 +87,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.vectorResource
@@ -77,6 +98,12 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.backdrop.drawPlainBackdrop
+import com.kyant.backdrop.effects.blur
 import btm.m.auraplayer.lyrics.LyricSize
 import btm.m.auraplayer.playback.LyricTheme
 import btm.m.auraplayer.playback.PlayerTheme
@@ -119,13 +146,16 @@ import top.yukonga.miuix.kmp.icon.symbol.AppSettings
 import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
 import top.yukonga.miuix.kmp.icon.symbol.Clear
 import top.yukonga.miuix.kmp.icon.symbol.DigitalStatistics
+import top.yukonga.miuix.kmp.icon.symbol.Download
 import top.yukonga.miuix.kmp.icon.symbol.Location
 import top.yukonga.miuix.kmp.icon.symbol.Music1
 import top.yukonga.miuix.kmp.icon.symbol.Reset
 import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.icon.symbol.Share
 import top.yukonga.miuix.kmp.icon.symbol.Show
 import top.yukonga.miuix.kmp.icon.symbol.Sleep
 import top.yukonga.miuix.kmp.icon.symbol.Theme
+import top.yukonga.miuix.kmp.icon.symbol.Update
 import top.yukonga.miuix.kmp.icon.symbol.VolumeUp
 import top.yukonga.miuix.kmp.icon.symbol.WorldClock
 import top.yukonga.miuix.kmp.symbol.toImageVector
@@ -135,6 +165,9 @@ import top.yukonga.miuix.kmp.theme.lightColorScheme
 import top.yukonga.miuix.kmp.window.WindowDialog
 import java.io.File
 import java.text.Collator
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -152,7 +185,7 @@ private enum class SettingsPage { MAIN, AUTO_SEARCH_APPS }
 
 private val PreferencePadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
 private val FrameRateCapOptions = listOf(0, 30, 45, 60, 90, 120)
-private const val MODULE_VERSION = "0.1.2"
+private const val MODULE_VERSION = "0.1.3"
 private const val LYRIC_OFFSET_STEP_MS = 50
 
 // The same saturated badge palette as AliveSmusic's main settings page.
@@ -170,6 +203,9 @@ private const val AURAPLAYER_GITHUB = "https://github.com/ColdP/AuraPlayer"
 private const val ALIVESMUSIC_GITHUB = "https://github.com/1989930042-pixel/AliveSmusic"
 private const val MIUIX_GITHUB = "https://github.com/compose-miuix-ui/miuix"
 private const val REAREYE_GITHUB = "https://github.com/killerprojecte/REAREye"
+
+private val PreviewGlassBandHeight = 36.dp
+private val PreviewGlassBlur = 16.dp
 
 @Composable
 private fun RearSettingsScreen() {
@@ -229,6 +265,7 @@ private fun RearSettingsScreen() {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MainSettingsPage(
     context: Context,
@@ -252,8 +289,81 @@ private fun MainSettingsPage(
 
     var showLyricOptions by remember { mutableStateOf(false) }
     var showRestartConfirm by remember { mutableStateOf(false) }
+    var showResetConfirm by remember { mutableStateOf(false) }
+    var pendingImport by remember { mutableStateOf<RearSettingsBackup?>(null) }
+
+    val statusStore = remember(context) { RearHostStatusStore(context) }
+    var hostStatus by remember { mutableStateOf(statusStore.snapshot()) }
+    DisposableEffect(statusStore) {
+        val dispose = statusStore.observe { hostStatus = statusStore.snapshot() }
+        hostStatus = statusStore.snapshot()
+        onDispose { dispose() }
+    }
+    val updateStore = remember(context) { RearUpdateStore(context) }
+    var updateInfo by remember { mutableStateOf(updateStore.cachedInfo()) }
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var updateCheckFailed by remember { mutableStateOf(false) }
 
     val importScope = rememberCoroutineScope()
+    fun checkForUpdates(manual: Boolean) {
+        if (checkingUpdate) return
+        checkingUpdate = true
+        updateCheckFailed = false
+        importScope.launch {
+            val info = withContext(Dispatchers.IO) { RearUpdateChecker.check() }
+            updateStore.markChecked(info)
+            if (info != null) updateInfo = info
+            checkingUpdate = false
+            if (info == null) {
+                if (manual) {
+                    updateCheckFailed = true
+                    Toast.makeText(context, "检查更新失败，请检查网络连接", Toast.LENGTH_SHORT).show()
+                }
+            } else if (manual) {
+                val newer = RearUpdateChecker.isNewer(info.version, MODULE_VERSION)
+                Toast.makeText(
+                    context,
+                    if (newer) "发现新版本 ${info.tagName}" else "已是最新版本 v$MODULE_VERSION",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
+        if (updateStore.shouldAutoCheck()) checkForUpdates(false)
+    }
+
+    val exportPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) {
+            importScope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val text = RearSettingsBackupCodec.encode(rearSettings.current(), moduleSettings.current())
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(text.toByteArray(Charsets.UTF_8))
+                        } ?: error("无法打开输出文件")
+                    }.isSuccess
+                }
+                Toast.makeText(
+                    context,
+                    if (ok) "设置已导出" else "设置导出失败",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
+    val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            importScope.launch {
+                val backup = withContext(Dispatchers.IO) { readSettingsBackup(context, uri) }
+                if (backup == null) {
+                    Toast.makeText(context, "不是有效的 AliveSrear 设置备份", Toast.LENGTH_SHORT).show()
+                } else {
+                    pendingImport = backup
+                }
+            }
+        }
+    }
     val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             importScope.launch {
@@ -285,6 +395,31 @@ private fun MainSettingsPage(
     val background = settingsBackground(dark)
     val scrollBehavior = MiuixScrollBehavior()
     val view = LocalView.current
+    val listState = rememberLazyListState()
+    var previewHeaderHeightPx by remember { mutableStateOf(0) }
+    val density = LocalDensity.current
+    val statusBarHeightPx = WindowInsets.statusBars.getTop(density)
+    var topBarHeightPx by remember { mutableStateOf(0) }
+    val previewPinned by remember(listState) {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val header = info.visibleItemsInfo.firstOrNull { it.key == "preview" }
+                ?: return@derivedStateOf false
+            header.offset <= info.viewportStartOffset
+        }
+    }
+    val previewTopDistancePx = remember(listState) {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val header = info.visibleItemsInfo.firstOrNull { it.key == "preview" }
+            if (header == null) Int.MAX_VALUE else header.offset - info.viewportStartOffset
+        }
+    }
+    val topBarFadeDistancePx = with(density) { 48.dp.toPx() }
+    val overscrollEffect = rememberOverscrollEffect()
+    val listOverscrollEffect = remember(overscrollEffect) {
+        overscrollEffect?.withoutVisualEffect()
+    }
 
     val showPreview = matchesSettingsQuery(
         query, "预览", "界面", "边界", "拖动", "缩放", "摄像头", "位置",
@@ -305,44 +440,137 @@ private fun MainSettingsPage(
     )
     val showAutoSearch = matchesSettingsQuery(
         query, "歌词自动搜索", "自动搜索", "应用", "白名单",
+        "歌词来源", "来源", "重新搜索", "上次歌词", "缓存",
     )
     val showService = matchesSettingsQuery(
         query, "背屏服务", "重启背屏应用", "重启", "root", "服务",
     )
     val showAbout = matchesSettingsQuery(
         query, "开源", "致谢", "Aura Player", "Aura", "AliveSmusic", "REAREye", "Miuix", "项目",
+        "更新", "版本", "检查更新", "新版本",
+    )
+    val showBackup = matchesSettingsQuery(
+        query, "备份", "导入", "导出", "重置", "恢复默认", "配置",
     )
     val anySectionVisible = showPreview || showAppearance || showLyrics || showPlayback ||
-        showPerformance || showAutoSearch || showService || showAbout
+        showPerformance || showAutoSearch || showService || showAbout || showBackup
+    val updateIsNewer = updateInfo?.let {
+        RearUpdateChecker.isNewer(it.version, MODULE_VERSION)
+    } == true
+    val updateSummary = when {
+        checkingUpdate -> "正在检查…"
+        updateIsNewer -> "发现新版本 ${updateInfo?.tagName}，点按重新检查"
+        updateCheckFailed -> "检查失败，点按重试"
+        updateInfo != null -> "当前 v$MODULE_VERSION · 已是最新"
+        else -> "当前 v$MODULE_VERSION · 点按检查"
+    }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = background,
         topBar = {
-            TopAppBar(
-                title = "AliveSrear",
-                largeTitle = "AliveSrear",
-                color = background,
-                scrollBehavior = scrollBehavior,
-                navigationIcon = { BackButton(onBack) },
-            )
+            if (!previewPinned) {
+                TopAppBar(
+                    title = "AliveSrear",
+                    largeTitle = "AliveSrear",
+                    color = background,
+                    scrollBehavior = scrollBehavior,
+                    modifier = Modifier
+                        .graphicsLayer {
+                            alpha = (previewTopDistancePx.value / topBarFadeDistancePx)
+                                .coerceIn(0f, 1f)
+                        }
+                        .onSizeChanged {
+                            topBarHeightPx = maxOf(topBarHeightPx, it.height)
+                        },
+                )
+            }
         },
-    ) { innerPadding ->
-        LazyColumn(
+    ) { _ ->
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .nestedScroll(scrollBehavior.nestedScrollConnection),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                // Render the stretch effect on the container so the frosted band moves together
+                // with the list and its pinned preview during overscroll.
+                .overscroll(overscrollEffect),
         ) {
+            val previewBackdrop = rememberLayerBackdrop {
+                drawRect(background)
+                drawContent()
+            }
+            LazyColumn(
+                state = listState,
+                overscrollEffect = listOverscrollEffect,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .layerBackdrop(previewBackdrop)
+                    .nestedScroll(scrollBehavior.nestedScrollConnection),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = with(density) {
+                        (topBarHeightPx - statusBarHeightPx)
+                            .coerceAtLeast(0)
+                            .toDp()
+                    } + 10.dp,
+                    bottom = 10.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
             item(key = "settings_search") {
                 SettingsSearchField(query = query, onQueryChange = { query = it })
             }
 
+            item(key = "host_status") {
+                HostStatusCard(hostStatus)
+            }
+
+            if (updateIsNewer && updateInfo != null) {
+                item(key = "update_banner") {
+                    SettingsCard {
+                        SettingsArrowPreference(
+                            title = "发现新版本 ${updateInfo!!.tagName}",
+                            summary = "当前 v$MODULE_VERSION，点按查看 GitHub Release",
+                            icon = MiuixIcons.Symbol.Update.toImageVector(),
+                            accent = BadgeGreen,
+                        ) { openExternalUrl(context, updateInfo!!.releaseUrl) }
+                    }
+                }
+            }
+
             if (showPreview) {
-                item(key = "preview") {
-                    SettingsSection("背屏预览") {
+                stickyHeader(key = "preview") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(background)
+                            .onSizeChanged { previewHeaderHeightPx = it.height },
+                    ) {
+                        SettingsSection(
+                            title = "背屏预览",
+                        ) {
+                            RearPreviewPanel(
+                                config = rearConfig,
+                                onTransformChange = { offsetX, offsetY, scaleX, scaleY ->
+                                    persistRear {
+                                        it.copy(
+                                            uiOffsetX = offsetX,
+                                            uiOffsetY = offsetY,
+                                            uiWidthScale = scaleX,
+                                            uiHeightScale = scaleY,
+                                        )
+                                    }
+                                },
+                                showPreviewSurface = true,
+                                showBoundaryControls = false,
+                            )
+                        }
+                    }
+                }
+                item(key = "preview_boundary") {
+                    SettingsSection("界面位置与宽高") {
                         RearPreviewPanel(
                             config = rearConfig,
                             onTransformChange = { offsetX, offsetY, scaleX, scaleY ->
@@ -355,6 +583,8 @@ private fun MainSettingsPage(
                                     )
                                 }
                             },
+                            showPreviewSurface = false,
+                            showBoundaryControls = true,
                         )
                     }
                 }
@@ -624,6 +854,43 @@ private fun MainSettingsPage(
                             accent = BadgeBlue,
                             onClick = onOpenAutoSearchApps,
                         )
+                        OptionDropdownPreference(
+                            title = "歌词来源",
+                            options = RearLyricSource.entries,
+                            selected = moduleConfig.lyricSource,
+                            label = ::lyricSourceLabel,
+                            icon = ImageVector.vectorResource(R.drawable.ic_rear_translate),
+                            accent = BadgeIndigo,
+                        ) { source -> persistModule { it.copy(lyricSource = source) } }
+                        SettingsInfoRow(
+                            title = "上次歌词搜索",
+                            summary = lyricStatusSummary(hostStatus.lastLyric),
+                            icon = MiuixIcons.Symbol.Search.toImageVector(),
+                            accent = BadgeGreen,
+                        )
+                        SettingsArrowPreference(
+                            title = "重新搜索当前歌词",
+                            summary = "按当前来源重新匹配当前歌曲，跳过本地缓存",
+                            icon = MiuixIcons.Symbol.Search.toImageVector(),
+                            accent = BadgeOrange,
+                        ) {
+                            when {
+                                !hostStatus.loaded -> Toast.makeText(
+                                    context,
+                                    "尚未检测到背屏服务加载，请先打开背屏音乐页",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                                hostStatus.hostVersion != MODULE_VERSION -> Toast.makeText(
+                                    context,
+                                    "背屏服务仍运行旧版本，请重启背屏服务或手机后再试",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                                else -> {
+                                    persistModule { it.copy(lyricSearchRevision = it.lyricSearchRevision + 1L) }
+                                    Toast.makeText(context, "已请求背屏服务重新搜索当前歌词", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -643,7 +910,13 @@ private fun MainSettingsPage(
 
             if (showAbout) {
                 item(key = "about") {
-                    SettingsSection("开源项目") {
+                    SettingsSection("关于与更新") {
+                        SettingsArrowPreference(
+                            title = "检查更新",
+                            summary = updateSummary,
+                            icon = MiuixIcons.Symbol.Update.toImageVector(),
+                            accent = BadgeGreen,
+                        ) { checkForUpdates(true) }
                         SettingsArrowPreference(
                             title = "Aura Player",
                             summary = "背屏界面与视觉样式来源（AGPL-3.0-or-later）",
@@ -668,6 +941,31 @@ private fun MainSettingsPage(
                             icon = ImageVector.vectorResource(R.drawable.ic_rear_code),
                             accent = BadgeBlue,
                         ) { openExternalUrl(context, MIUIX_GITHUB) }
+                    }
+                }
+            }
+
+            if (showBackup) {
+                item(key = "backup") {
+                    SettingsSection("备份与重置") {
+                        SettingsArrowPreference(
+                            title = "导出设置",
+                            summary = "保存外观、歌词、边界和自动搜索设置为 JSON（不含字体文件与歌词缓存）",
+                            icon = MiuixIcons.Symbol.Share.toImageVector(),
+                            accent = BadgeBlue,
+                        ) { exportPicker.launch("AliveSrear-settings-${System.currentTimeMillis()}.json") }
+                        SettingsArrowPreference(
+                            title = "导入设置",
+                            summary = "从 AliveSrear 导出的 JSON 恢复设置（会先确认覆盖）",
+                            icon = MiuixIcons.Symbol.Download.toImageVector(),
+                            accent = BadgeGreen,
+                        ) { importPicker.launch(arrayOf("*/*")) }
+                        SettingsArrowPreference(
+                            title = "恢复默认设置",
+                            summary = "重置全部模块设置并清除已导入的歌词字体",
+                            icon = MiuixIcons.Symbol.Reset.toImageVector(),
+                            accent = BadgeRed,
+                        ) { showResetConfirm = true }
                     }
                 }
             }
@@ -747,6 +1045,60 @@ private fun MainSettingsPage(
                 }
             }
         }
+        if (showPreview) {
+            if (previewPinned && previewHeaderHeightPx > 0) {
+                // Frosted band right below the pinned preview card: the page background
+                // extends downwards and fades into the content scrolling underneath.
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .offset(
+                            y = with(density) { previewHeaderHeightPx.toDp() },
+                        )
+                        .height(PreviewGlassBandHeight)
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .drawWithContent {
+                            // Reading the scroll offset keeps the blurred backdrop in sync
+                            // with the content scrolling underneath the pinned preview.
+                            listState.firstVisibleItemIndex
+                            listState.firstVisibleItemScrollOffset
+                            drawContent()
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    colorStops = arrayOf(
+                                        0f to Color.Black,
+                                        0.35f to Color.Black,
+                                        1f to Color.Transparent,
+                                    ),
+                                    startY = 0f,
+                                    endY = size.height,
+                                ),
+                                blendMode = BlendMode.DstIn,
+                            )
+                        }
+                        .drawPlainBackdrop(
+                            backdrop = previewBackdrop,
+                            shape = { RectangleShape },
+                            effects = { blur(PreviewGlassBlur.toPx()) },
+                            onDrawSurface = {
+                                drawRect(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            background,
+                                            background.copy(alpha = 0f),
+                                        ),
+                                        startY = 0f,
+                                        endY = size.height,
+                                    ),
+                                )
+                            },
+                        ),
+                )
+            }
+        }
+        }
     }
 
     if (showRestartConfirm) {
@@ -773,6 +1125,39 @@ private fun MainSettingsPage(
             onTranslationChange = { checked -> persistRear { it.copy(showTranslation = checked) } },
             onPronunciationChange = { checked -> persistRear { it.copy(showPronunciation = checked) } },
             onDismiss = { showLyricOptions = false },
+        )
+    }
+    pendingImport?.let { backup ->
+        ImportSettingsDialog(
+            backup = backup,
+            onDismiss = { pendingImport = null },
+            onConfirm = {
+                pendingImport = null
+                rearSettings.update { current ->
+                    backup.rearConfig.copy(
+                        lyricFontName = current.lyricFontName,
+                        lyricFontRevision = current.lyricFontRevision,
+                    )
+                }
+                moduleSettings.update { current ->
+                    backup.moduleConfig.copy(lyricSearchRevision = current.lyricSearchRevision + 1L)
+                }
+                notifySettingsChanged(context)
+                Toast.makeText(context, "设置已导入", Toast.LENGTH_SHORT).show()
+            },
+        )
+    }
+    if (showResetConfirm) {
+        ResetSettingsDialog(
+            onDismiss = { showResetConfirm = false },
+            onConfirm = {
+                showResetConfirm = false
+                rearSettings.update { RearScreenConfig() }
+                moduleSettings.update { RearModuleConfig() }
+                runCatching { File(context.filesDir, "lyrics_font").delete() }
+                notifySettingsChanged(context)
+                Toast.makeText(context, "已恢复默认设置", Toast.LENGTH_SHORT).show()
+            },
         )
     }
 }
@@ -892,9 +1277,12 @@ private fun matchesSettingsQuery(query: String, vararg keywords: String): Boolea
 }
 
 @Composable
-private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
+private fun SettingsCard(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         cornerRadius = 26.dp,
         insideMargin = PaddingValues(0.dp),
         colors = CardDefaults.defaultColors(color = settingsCardColor()),
@@ -903,9 +1291,99 @@ private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
+private fun HostStatusCard(status: RearHostStatus) {
+    val current = status.loaded && status.hostVersion == MODULE_VERSION
+    val dotColor = when {
+        !status.loaded -> Color(0xFFFFB020)
+        current -> BadgeGreen
+        else -> BadgeOrange
+    }
+    val title = when {
+        !status.loaded -> "尚未检测到模块 hook 加载"
+        current -> "模块 hook 已加载 · v$MODULE_VERSION"
+        status.hostVersion.isNotBlank() -> "模块 hook 仍运行旧版本 v${status.hostVersion}"
+        else -> "模块 hook 仍运行旧版本"
+    }
+    val detail = when {
+        !status.loaded ->
+            "请确认 LSPosed 已启用 AliveSrear，且只勾选作用域 com.xiaomi.subscreencenter，然后重启背屏服务或手机。"
+        current -> "hook 注入时间：${formatStatusTime(status.loadedAt)}"
+        else -> "当前已安装 v$MODULE_VERSION，请重启背屏服务或手机。"
+    }
+    SettingsCard {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(top = 5.dp)
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(dotColor),
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MiuixTheme.textStyles.body1,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MiuixTheme.colorScheme.onBackground,
+                )
+                Text(
+                    text = detail,
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsInfoRow(
+    title: String,
+    summary: String,
+    icon: ImageVector,
+    accent: Color,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(PreferencePadding),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SettingsIconBadge(icon, accent)
+        Spacer(Modifier.width(4.dp))
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                style = MiuixTheme.textStyles.body1,
+                color = MiuixTheme.colorScheme.onBackground,
+            )
+            Text(
+                text = summary,
+                style = MiuixTheme.textStyles.footnote1,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        }
+    }
+}
+
+@Composable
 private fun RearPreviewPanel(
     config: RearScreenConfig,
     onTransformChange: (Float, Float, Float, Float) -> Unit,
+    showPreviewSurface: Boolean = true,
+    showBoundaryControls: Boolean = true,
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -915,6 +1393,18 @@ private fun RearPreviewPanel(
     val previewSize = remember { mutableStateOf(IntSize.Zero) }
     val metrics = remember(context) { RearPreviewMetricsResolver.resolve(context) }
     val boundary = remember(metrics) { metrics.boundary() }
+    val activityLifecycle = (context as? ComponentActivity)?.lifecycle
+    var previewActive by remember(activityLifecycle) {
+        mutableStateOf(activityLifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true)
+    }
+    DisposableEffect(activityLifecycle) {
+        val observer = LifecycleEventObserver { _, _ ->
+            previewActive = activityLifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true
+        }
+        activityLifecycle?.addObserver(observer)
+        previewActive = activityLifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true
+        onDispose { activityLifecycle?.removeObserver(observer) }
+    }
     val frame = remember(
         boundary,
         config.uiWidthScale,
@@ -948,6 +1438,7 @@ private fun RearPreviewPanel(
     }
 
     Column(modifier = Modifier.fillMaxWidth()) {
+        if (showPreviewSurface) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -956,11 +1447,22 @@ private fun RearPreviewPanel(
                 .background(Color.Black)
                 .onSizeChanged { previewSize.value = it },
         ) {
-            RearUiPreview(
-                config = config,
-                mode = mode,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            if (previewActive) {
+                RearUiPreview(
+                    config = config,
+                    mode = mode,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                // Leaving the Activity stops the preview's sample playback and all its animation
+                // loops; only a plain black frame stays in the background.
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(metrics.aspectRatio)
+                        .background(Color.Black),
+                )
+            }
             if (frame != null) {
                 CropFrameOverlay(frame = frame, modifier = Modifier.matchParentSize())
                 // Crop-style editor: drag inside to move, drag an edge or corner handle to resize.
@@ -1117,6 +1619,9 @@ private fun RearPreviewPanel(
                 mode = RearUiPreviewMode.AOD
             }
         }
+        Spacer(Modifier.height(12.dp))
+        }
+        if (showBoundaryControls) {
         Text(
             text = "拖动框内移动；拖动边框或四角调整宽高（内容会自适应重排）；也可以用下方滑杆精调。半透明黑色区域是摄像头遮挡区。",
             style = MiuixTheme.textStyles.footnote1,
@@ -1257,6 +1762,7 @@ private fun RearPreviewPanel(
             accent = BadgeGray,
         ) {
             onTransformChange(0f, 0f, 1f, 1f)
+        }
         }
     }
 }
@@ -1440,7 +1946,11 @@ private fun uiOffsetPercentLabel(offset: Float): String {
 }
 
 @Composable
-private fun SettingsSection(title: String, content: @Composable ColumnScope.() -> Unit) {
+private fun SettingsSection(
+    title: String,
+    cardModifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     val dark = MiuixTheme.colorScheme.background.luminance() < 0.5f
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
@@ -1452,7 +1962,7 @@ private fun SettingsSection(title: String, content: @Composable ColumnScope.() -
                 .fillMaxWidth()
                 .padding(start = 12.dp, end = 12.dp, bottom = 7.dp),
         )
-        SettingsCard(content = content)
+        SettingsCard(modifier = cardModifier, content = content)
     }
 }
 
@@ -1638,6 +2148,69 @@ private fun LyricOptionsDialog(
 }
 
 @Composable
+private fun ImportSettingsDialog(
+    backup: RearSettingsBackup,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    WindowDialog(
+        show = true,
+        title = "导入设置？",
+        summary = "将用备份覆盖当前的外观、歌词、预览边界、自动搜索白名单和歌词来源设置。"
+            + "已导入的歌词字体文件会保留，歌词缓存不受影响。",
+        onDismissRequest = onDismiss,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier.weight(1f),
+                cornerRadius = 16.dp,
+            ) { Text("取消") }
+            Button(
+                onClick = onConfirm,
+                modifier = Modifier.weight(1f),
+                cornerRadius = 16.dp,
+                colors = ButtonDefaults.buttonColorsPrimary(),
+            ) { Text("导入") }
+        }
+    }
+}
+
+@Composable
+private fun ResetSettingsDialog(
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    WindowDialog(
+        show = true,
+        title = "恢复默认设置？",
+        summary = "会重置外观、歌词、预览边界与位置、自动搜索白名单和歌词来源等全部模块设置，"
+            + "并删除已导入的歌词字体。此操作不可撤销；不影响 LSPosed 作用域。",
+        onDismissRequest = onDismiss,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier.weight(1f),
+                cornerRadius = 16.dp,
+            ) { Text("取消") }
+            Button(
+                onClick = onConfirm,
+                modifier = Modifier.weight(1f),
+                cornerRadius = 16.dp,
+                colors = ButtonDefaults.buttonColorsPrimary(),
+            ) { Text("恢复默认") }
+        }
+    }
+}
+
+@Composable
 private fun RestartConfirmDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
@@ -1781,6 +2354,41 @@ private fun lyricOffsetLabel(ms: Int): String = when {
     ms > 0 -> "延后 ${ms} ms"
     ms < 0 -> "提前 ${-ms} ms"
     else -> "0 ms · 同步"
+}
+
+private fun formatStatusTime(at: Long): String =
+    SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(at))
+
+private fun lyricSourceLabel(source: RearLyricSource): String = when (source) {
+    RearLyricSource.AUTO -> "自动（QQ → 网易云 → LRCLIB）"
+    RearLyricSource.QQ -> "QQ 音乐（优先 QRC 逐字）"
+    RearLyricSource.NETEASE -> "网易云音乐"
+    RearLyricSource.LRCLIB -> "LRCLIB"
+}
+
+private fun lyricSourceName(source: String): String = when (source) {
+    "qq-qrc" -> "QQ 音乐 QRC"
+    "qq-lrc" -> "QQ 音乐"
+    "netease" -> "网易云音乐"
+    "lrclib" -> "LRCLIB"
+    else -> source.ifBlank { "未知来源" }
+}
+
+private fun lyricStatusSummary(status: RearLyricStatus): String {
+    if (status.at <= 0L) {
+        return "还没有歌词搜索结果。打开背屏音乐页并播放歌曲后，这里会显示来源与逐字时间信息。"
+    }
+    val song = listOf(status.title, status.artist).filter { it.isNotBlank() }.joinToString(" · ")
+    if (!status.error.isNullOrBlank()) {
+        return "《$song》\n搜索失败：${status.error}"
+    }
+    val timing = if (status.wordLines > 0) {
+        "逐字时间轴（${status.wordLines}/${status.lineCount} 行）"
+    } else {
+        "仅句级（${status.lineCount} 行）"
+    }
+    val cache = if (status.fromCache) " · 缓存" else ""
+    return "《$song》\n${lyricSourceName(status.source)}$cache · $timing"
 }
 
 private fun autoSearchAppsSummary(config: RearModuleConfig): String = when {

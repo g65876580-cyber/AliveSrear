@@ -2,22 +2,37 @@
 package btm.m.alivesmusic.rearhook
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.concurrent.Executors
+import kotlin.math.max
 
 /** Calls the module's helper ContentProvider without blocking the back-screen main thread. */
 internal object RearDataClient {
     private const val TAG = "[AliveSmusicRear]"
     private const val PROVIDER_URI = "content://${RearDataProvider.AUTHORITY}"
-    private val lyricExecutor = Executors.newSingleThreadExecutor { runnable ->
+    // A stuck ContentResolver/provider call used to block every later lyric request behind it
+    // on one thread, which looked like the lyric service had died. A cached pool lets a fresh
+    // request proceed even if an older one is still hanging; RearMediaHub discards stale replies
+    // by generation. Status reports stay on their own ordered thread.
+    private val lyricExecutor = Executors.newCachedThreadPool { runnable ->
         Thread(runnable, "AliveSmusicRear-lyrics").apply { isDaemon = true }
+    }
+    private val statusExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "AliveSmusicRear-status").apply { isDaemon = true }
     }
     private val artworkExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "AliveSmusicRear-artwork").apply { isDaemon = true }
+    }
+    private val previewExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "AliveSmusicRear-preview").apply { isDaemon = true }
     }
     private val main = Handler(Looper.getMainLooper())
 
@@ -26,6 +41,7 @@ internal object RearDataClient {
         val translation: String?,
         val roma: String?,
         val source: String?,
+        val cached: Boolean = false,
         val error: String?,
     )
 
@@ -39,6 +55,8 @@ internal object RearDataClient {
         title: String,
         artist: String,
         durationMs: Long,
+        source: String = "AUTO",
+        bypassCache: Boolean = false,
         onResult: (LyricsReply) -> Unit,
     ) {
         val appContext = context.applicationContext
@@ -48,6 +66,8 @@ internal object RearDataClient {
                     putString("title", title)
                     putString("artist", artist)
                     putLong("durationMs", durationMs)
+                    putString("source", source)
+                    putBoolean("bypassCache", bypassCache)
                 }
                 val result = appContext.contentResolver.call(
                     Uri.parse(PROVIDER_URI),
@@ -60,13 +80,65 @@ internal object RearDataClient {
                     translation = result?.getString("translation"),
                     roma = result?.getString("roma"),
                     source = result?.getString("source"),
+                    cached = result?.getBoolean("cached", false) == true,
                     error = result?.getString("error"),
                 )
             }.getOrElse {
                 Log.i(TAG, "lyrics provider call failed: ${it.stackTraceToString()}")
-                LyricsReply(null, null, null, null, it.message ?: it.javaClass.simpleName)
+                LyricsReply(null, null, null, null, error = it.message ?: it.javaClass.simpleName)
             }
             main.post { onResult(reply) }
+        }
+    }
+
+    /** Tells the module app that the module code is loaded in the back-screen host process. */
+    fun reportHostLoaded(context: Context) {
+        // Application.attach is earlier than Application.onCreate, so applicationContext can
+        // still be null there. Use the freshly attached Application's own resolver instead.
+        val resolver = context.contentResolver
+        statusExecutor.execute {
+            runCatching {
+                resolver.call(
+                    Uri.parse(PROVIDER_URI),
+                    "hostLoaded",
+                    null,
+                    null,
+                )
+            }.onFailure { Log.i(TAG, "host loaded report failed: ${it.message}") }
+        }
+    }
+
+    fun reportLyricStatus(
+        context: Context,
+        title: String,
+        artist: String,
+        source: String?,
+        wordLines: Int,
+        lineCount: Int,
+        cached: Boolean,
+        error: String? = null,
+    ) {
+        val appContext = context.applicationContext
+        statusExecutor.execute {
+            runCatching {
+                val ok = error == null && !source.isNullOrBlank()
+                val extras = Bundle().apply {
+                    putString("title", title)
+                    putString("artist", artist)
+                    putBoolean("ok", ok)
+                    putString("source", source.orEmpty())
+                    putInt("wordLines", wordLines)
+                    putInt("lineCount", lineCount)
+                    putBoolean("cached", cached)
+                    putString("error", error.orEmpty())
+                }
+                appContext.contentResolver.call(
+                    Uri.parse(PROVIDER_URI),
+                    "lyricStatus",
+                    null,
+                    extras,
+                )
+            }.onFailure { Log.i(TAG, "lyric status report failed: ${it.message}") }
         }
     }
 
@@ -92,4 +164,54 @@ internal object RearDataClient {
             main.post { onResult(reply) }
         }
     }
+
+    /**
+     * Sends a snapshot of the real rear-screen state to the settings preview. Artwork bytes
+     * travel through the provider instead of a cross-app file URI because the host's cache
+     * files are not readable from the module app's sandbox.
+     */
+    fun publishLivePreview(context: Context, snapshotJson: String, artworkSourceUri: String) {
+        val resolver = context.contentResolver
+        previewExecutor.execute {
+            val artworkBytes = previewArtworkBytes(artworkSourceUri)
+            runCatching {
+                val extras = Bundle().apply {
+                    putString("snapshot", snapshotJson)
+                    putString("artworkSource", artworkSourceUri)
+                    if (artworkBytes != null) putByteArray("artwork", artworkBytes)
+                }
+                resolver.call(Uri.parse(PROVIDER_URI), "livePreview", null, extras)
+            }.onFailure { Log.i(TAG, "live preview publish failed: ${it.message}") }
+        }
+    }
+
+    /** Keeps the preview bundle safely below the binder transaction limit. */
+    private fun previewArtworkBytes(artworkSourceUri: String): ByteArray? = runCatching {
+        if (!artworkSourceUri.startsWith("file:", ignoreCase = true)) return@runCatching null
+        val path = Uri.parse(artworkSourceUri).path ?: return@runCatching null
+        val file = File(path)
+        if (!file.isFile) return@runCatching null
+        if (file.length() in 1..PREVIEW_ARTWORK_LIMIT.toLong()) return@runCatching file.readBytes()
+        val bitmap = BitmapFactory.decodeFile(file.absolutePath) ?: return@runCatching null
+        val maxDimension = max(bitmap.width, bitmap.height).coerceAtLeast(1)
+        val scaled = if (maxDimension > PREVIEW_ARTWORK_MAX_DIMENSION) {
+            val scale = PREVIEW_ARTWORK_MAX_DIMENSION.toFloat() / maxDimension
+            Bitmap.createScaledBitmap(
+                bitmap,
+                max(1, (bitmap.width * scale).toInt()),
+                max(1, (bitmap.height * scale).toInt()),
+                true,
+            )
+        } else {
+            bitmap
+        }
+        val out = ByteArrayOutputStream()
+        val compressed = scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+        if (scaled !== bitmap) scaled.recycle()
+        bitmap.recycle()
+        if (compressed && out.size() <= PREVIEW_ARTWORK_LIMIT) out.toByteArray() else null
+    }.getOrNull()
+
+    private const val PREVIEW_ARTWORK_LIMIT = 300 * 1024
+    private const val PREVIEW_ARTWORK_MAX_DIMENSION = 512
 }

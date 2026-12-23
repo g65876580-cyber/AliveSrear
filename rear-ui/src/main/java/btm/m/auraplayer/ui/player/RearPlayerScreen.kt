@@ -7,7 +7,9 @@ import android.media.AudioManager
 import android.view.RoundedCorner
 import android.view.WindowInsets
 import android.widget.FrameLayout
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDp
 import androidx.compose.animation.core.animateFloat
@@ -59,11 +61,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
@@ -77,10 +84,16 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -133,6 +146,7 @@ fun RearPlayerScreen(
     isAodMode: Boolean,
     lyricFont: Typeface? = null,
     onExit: () -> Unit = {},
+    backgroundOnly: Boolean = false,
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as AuraApplication
@@ -229,15 +243,20 @@ fun RearPlayerScreen(
         drawContent()
     }
 
+    val rearGestureModifier = if (backgroundOnly) {
+        Modifier
+    } else {
+        Modifier.playerTrackSwipe(
+            enabled = !isAodMode && rearConfig.swipeTracks && song != null,
+            next = model::next,
+            previous = model::previous,
+        )
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(baseSurfaceColor)
-            .playerTrackSwipe(
-                enabled = !isAodMode && rearConfig.swipeTracks && song != null,
-                next = model::next,
-                previous = model::previous,
-            ),
+            .then(rearGestureModifier),
     ) {
         if (bgAlpha > 0.005f) {
             Box(
@@ -264,6 +283,10 @@ fun RearPlayerScreen(
                 }
             }
         }
+
+        // The settings preview reuses this exact background layer to extend the theme colour
+        // below the screen, where it is blurred and feathered into the surrounding card.
+        if (backgroundOnly) return@Box
 
         BoxWithConstraints(
             modifier = Modifier.fillMaxSize(),
@@ -321,13 +344,11 @@ fun RearPlayerScreen(
             val narrowControls = compact || contentWidth < 235.dp
             val touchSize = if (narrowControls) 30.dp else 36.dp
             val iconSize = if (narrowControls) 17.dp else 20.dp
-            val auxTouchSize = if (narrowControls) 26.dp else 30.dp
-            val auxIconSize = if (narrowControls) 15.dp else 18.dp
             val extraVolumeHeight = if (showBottomVolume) 16.dp else 0.dp
             val gapCount = if (showBottomVolume) 5f else 4f
             val controlContentHeight =
-                controlCoverSize + infoBlockHeight + sliderHeight + (touchSize + 2.dp) + auxTouchSize + extraVolumeHeight
-            val bandGap = ((maxHeight - controlContentHeight) / gapCount).coerceIn(3.dp, 14.dp)
+                controlCoverSize + infoBlockHeight + sliderHeight + (touchSize + 2.dp) + extraVolumeHeight
+            val bandGap = ((maxHeight - controlContentHeight) / gapCount).coerceIn(3.dp, 18.dp)
 
             val controlInfoY = controlCoverSize + bandGap
             // AOD shows only the cover and the song name, so the block is one line tall.
@@ -359,7 +380,7 @@ fun RearPlayerScreen(
             val infoX by transition.animateDp(transitionSpec = { spatialSpec() }, label = "infoX") { mode ->
                 when (mode) {
                     RearDisplayMode.CONTROL -> 0.dp
-                    RearDisplayMode.LYRICS -> lyricsCoverSize + 8.dp
+                    RearDisplayMode.LYRICS -> lyricsCoverSize + REAR_LYRIC_COVER_BASE_GAP_DP.dp
                     RearDisplayMode.AOD -> 0.dp
                 }
             }
@@ -391,7 +412,7 @@ fun RearPlayerScreen(
             val infoTopPaddingInControl = controlInfoY + infoBlockHeight + bandGap
             val lyricsTopPadding = lyricsCoverSize + 4.dp
 
-            // Controls layer: progress slider + [Prev, Play/Pause, Next] (+ inline volume) + bottom [Lyrics, Favorite, Loop]
+            // Controls layer: progress slider + [Prev, Play/Pause, Next] (+ inline volume)
             if (controlsAlpha > 0.01f) {
                 val activePlaying = model.playing || model.playbackRequested
                 var scrubbing by remember { mutableStateOf(false) }
@@ -405,12 +426,12 @@ fun RearPlayerScreen(
 
                 Column(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .fillMaxWidth()
                         .padding(top = infoTopPaddingInControl)
                         .graphicsLayer { alpha = controlsAlpha }
                         .then(if (controlsBlur > 0.2.dp) Modifier.blur(controlsBlur) else Modifier),
                     horizontalAlignment = Alignment.Start,
-                    verticalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(bandGap),
                 ) {
                     when {
                         resolvedAppearance.theme == PlayerTheme.MATERIAL && expressiveColors != null -> {
@@ -471,26 +492,6 @@ fun RearPlayerScreen(
                         }
                     }
 
-                    val revision = model.history.revision
-                    val favorite = remember(revision, song.key) { model.isFavorite(song) }
-                    val favIcon = if (favorite) R.drawable.ic_player_favorite_on else R.drawable.ic_player_favorite
-                    val favLabel = if (favorite) tr("unfavorite", "取消收藏") else tr("favorite", "收藏")
-                    val lyricsIcon = if (rearLyricsMode) R.drawable.ic_player_lyrics_on else R.drawable.ic_player_lyrics
-                    val lyricsLabel = tr("lyrics", "歌词")
-                    val modeIcon = when (model.playbackMode) {
-                        1 -> R.drawable.ic_player_shuffle
-                        2 -> R.drawable.ic_player_repeat_one
-                        btm.m.auraplayer.HEARTBEAT_PLAYBACK_MODE -> R.drawable.ic_player_heartbeat
-                        btm.m.auraplayer.ROAMING_PLAYBACK_MODE -> R.drawable.ic_player_roaming
-                        else -> R.drawable.ic_player_repeat
-                    }
-                    val modeLabel = when (model.playbackMode) {
-                        1 -> tr("shuffle_mode", "随机播放")
-                        2 -> tr("repeat_one_mode", "单曲循环")
-                        btm.m.auraplayer.HEARTBEAT_PLAYBACK_MODE -> tr("heartbeat_mode", "心动模式")
-                        btm.m.auraplayer.ROAMING_PLAYBACK_MODE -> tr("roaming_mode", "漫游模式")
-                        else -> tr("repeat_all_mode", "列表循环")
-                    }
                     val inlineVolumeWidth = (contentWidth * 0.30f).coerceIn(72.dp, 120.dp)
 
                     Row(
@@ -616,120 +617,6 @@ fun RearPlayerScreen(
                         )
                     }
 
-                    // Bottom/last row: Lyrics | Favorite | Loop Mode aligned under Previous | Play | Next
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        when {
-                            resolvedAppearance.theme == PlayerTheme.MATERIAL && expressiveColors != null -> {
-                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                                    MaterialExpressiveBottomButton(
-                                        icon = lyricsIcon,
-                                        label = lyricsLabel,
-                                        selected = rearLyricsMode,
-                                        colors = expressiveColors,
-                                        touchSize = auxTouchSize,
-                                        iconSize = auxIconSize,
-                                        onClick = { rearLyricsMode = !rearLyricsMode },
-                                    )
-                                }
-                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                                    MaterialExpressiveBottomButton(
-                                        icon = favIcon,
-                                        label = favLabel,
-                                        selected = favorite,
-                                        colors = expressiveColors,
-                                        touchSize = auxTouchSize,
-                                        iconSize = auxIconSize,
-                                        useTertiary = true,
-                                        onClick = { model.toggleFavorite(song) },
-                                    )
-                                }
-                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                                    MaterialExpressiveBottomButton(
-                                        icon = modeIcon,
-                                        label = modeLabel,
-                                        selected = false,
-                                        colors = expressiveColors,
-                                        touchSize = auxTouchSize,
-                                        iconSize = auxIconSize,
-                                        onClick = model::cyclePlaybackMode,
-                                    )
-                                }
-                            }
-                            resolvedAppearance.theme == PlayerTheme.ONE && oneUiColors != null -> {
-                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                                    OneUiPlayerBottomButton(
-                                        icon = lyricsIcon,
-                                        label = lyricsLabel,
-                                        selected = rearLyricsMode,
-                                        colors = oneUiColors,
-                                        touchSize = auxTouchSize,
-                                        iconSize = auxIconSize,
-                                        onClick = { rearLyricsMode = !rearLyricsMode },
-                                    )
-                                }
-                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                                    OneUiPlayerBottomButton(
-                                        icon = favIcon,
-                                        label = favLabel,
-                                        selected = favorite,
-                                        colors = oneUiColors,
-                                        touchSize = auxTouchSize,
-                                        iconSize = auxIconSize,
-                                        onClick = { model.toggleFavorite(song) },
-                                    )
-                                }
-                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                                    OneUiPlayerBottomButton(
-                                        icon = modeIcon,
-                                        label = modeLabel,
-                                        selected = false,
-                                        colors = oneUiColors,
-                                        touchSize = auxTouchSize,
-                                        iconSize = auxIconSize,
-                                        onClick = model::cyclePlaybackMode,
-                                    )
-                                }
-                            }
-                            else -> {
-                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                                    RearCircleIconButton(
-                                        icon = lyricsIcon,
-                                        label = lyricsLabel,
-                                        tint = ink.copy(alpha = if (rearLyricsMode) 1f else 0.9f),
-                                        containerColor = ink.copy(alpha = if (rearLyricsMode) 0.22f else 0.12f),
-                                        touchSize = auxTouchSize,
-                                        iconSize = auxIconSize,
-                                        onClick = { rearLyricsMode = !rearLyricsMode },
-                                    )
-                                }
-                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                                    RearCircleIconButton(
-                                        icon = favIcon,
-                                        label = favLabel,
-                                        tint = ink.copy(alpha = if (favorite) 1f else 0.9f),
-                                        containerColor = ink.copy(alpha = if (favorite) 0.22f else 0.12f),
-                                        touchSize = auxTouchSize,
-                                        iconSize = auxIconSize,
-                                        onClick = { model.toggleFavorite(song) },
-                                    )
-                                }
-                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                                    RearCircleIconButton(
-                                        icon = modeIcon,
-                                        label = modeLabel,
-                                        tint = ink.copy(alpha = 0.9f),
-                                        containerColor = ink.copy(alpha = 0.12f),
-                                        touchSize = auxTouchSize,
-                                        iconSize = auxIconSize,
-                                        onClick = model::cyclePlaybackMode,
-                                    )
-                                }
-                            }
-                        }
-                    }
                 }
             }
 
@@ -838,18 +725,32 @@ fun RearPlayerScreen(
                 label = "lyricsEndReserve",
             ) { mode ->
                 // In lyrics mode the title shares the top row with the panel's clock at the
-                // top right. Reserve enough of the right edge for the clock so long titles
-                // (which still scroll via basicMarquee) never run underneath it.
+                // top right. Reserve enough of the right edge for the clock, plus 3dp of
+                // breathing room so scrolling titles never end too close to the time.
                 if (mode == RearDisplayMode.LYRICS) {
-                    maxOf(lyricsCoverSize + 8.dp, maxWidth * LYRICS_TITLE_RIGHT_RESERVE_FRACTION)
+                    maxOf(
+                        lyricsCoverSize + REAR_LYRIC_COVER_BASE_GAP_DP.dp,
+                        maxWidth * LYRICS_TITLE_RIGHT_RESERVE_FRACTION,
+                    ) + 3.dp
                 } else {
                     0.dp
                 }
             }
+            // Lyrics mode gets a wider header that reaches left only as far as the cover's
+            // right edge. The fixed feather and text starts are measured from that edge.
+            val lyricsLeftBleed by transition.animateDp(
+                transitionSpec = { spatialSpec() },
+                label = "lyricsLeftBleed",
+            ) { mode ->
+                if (mode == RearDisplayMode.LYRICS) REAR_LYRIC_COVER_BASE_GAP_DP.dp else 0.dp
+            }
+            val headerOffsetX = (infoX - lyricsLeftBleed).coerceAtLeast(0.dp)
+            val headerWidth = (maxWidth - infoX - lyricsEndReserve + lyricsLeftBleed)
+                .coerceAtLeast(60.dp)
             Column(
                 modifier = Modifier
-                    .offset { IntOffset(infoX.roundToPx(), infoY.roundToPx()) }
-                    .width((maxWidth - infoX - lyricsEndReserve).coerceAtLeast(60.dp))
+                    .offset { IntOffset(headerOffsetX.roundToPx(), infoY.roundToPx()) }
+                    .width(headerWidth)
                     .then(
                         if (displayMode == RearDisplayMode.LYRICS) {
                             Modifier.clickable(
@@ -861,27 +762,41 @@ fun RearPlayerScreen(
                     ),
                 horizontalAlignment = Alignment.Start,
             ) {
-                Text(
-                    text = song.title,
-                    color = ink,
-                    fontSize = (13.5f * infoTextScale).sp,
-                    lineHeight = (16f * infoTextScale).sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .basicMarquee(),
-                )
-                if (displayMode != RearDisplayMode.AOD) {
-                    Text(
-                        text = song.artist,
-                        color = subInk,
-                        fontSize = (11f * infoTextScale).sp,
-                        lineHeight = (13f * infoTextScale).sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                if (displayMode == RearDisplayMode.LYRICS) {
+                    RearLyricHeaderMarquee(
+                        title = song.title,
+                        artist = song.artist,
+                        titleSize = (13.5f * infoTextScale).sp,
+                        titleLineHeight = (16f * infoTextScale).sp,
+                        artistSize = (11f * infoTextScale).sp,
+                        artistLineHeight = (13f * infoTextScale).sp,
+                        titleColor = ink,
+                        artistColor = subInk,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                } else {
+                    Text(
+                        text = song.title,
+                        color = ink,
+                        fontSize = (13.5f * infoTextScale).sp,
+                        lineHeight = (16f * infoTextScale).sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .basicMarquee(),
+                    )
+                    if (displayMode != RearDisplayMode.AOD) {
+                        Text(
+                            text = song.artist,
+                            color = subInk,
+                            fontSize = (11f * infoTextScale).sp,
+                            lineHeight = (13f * infoTextScale).sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
             }
             }
@@ -997,6 +912,236 @@ private fun RearEmptyState(ink: Color, subInk: Color) {
             overflow = TextOverflow.Ellipsis,
         )
     }
+}
+
+private const val REAR_LYRIC_MARQUEE_SPEED_DP_PER_SEC = 28f
+private const val REAR_LYRIC_MARQUEE_FEATHER_DP = 16f
+/** Base gap between the small lyrics-mode cover and the title column anchor (infoX). */
+private const val REAR_LYRIC_COVER_BASE_GAP_DP = 8f
+// Final tuned geometry, measured from the small cover's right edge.
+private const val REAR_LYRIC_TITLE_START_DP = 8f
+private const val REAR_LYRIC_ARTIST_START_DP = 8f
+private const val REAR_LYRIC_LEFT_FEATHER_DP = 16f
+private const val REAR_LYRIC_MARQUEE_START_PAUSE_MS = 550L
+private const val REAR_LYRIC_MARQUEE_END_PAUSE_MS = 700L
+private const val REAR_LYRIC_MARQUEE_RETURN_MS = 360
+private const val REAR_LYRIC_MARQUEE_CYCLE_PAUSE_MS = 850L
+
+/**
+ * Lyrics-mode header: the title takes one full scroll pass, then the artist takes its pass,
+ * before the cycle repeats. Only one line has a non-zero offset at a time and both offsets
+ * are explicitly zero in every resting phase. The text is drawn from the same measured layout
+ * that calculates the scroll target, so very long artist strings are fully traversed.
+ */
+@Composable
+private fun RearLyricHeaderMarquee(
+    title: String,
+    artist: String,
+    titleSize: TextUnit,
+    titleLineHeight: TextUnit,
+    artistSize: TextUnit,
+    artistLineHeight: TextUnit,
+    titleColor: Color,
+    artistColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val titleStyle = remember(titleSize, titleLineHeight) {
+        TextStyle(fontSize = titleSize, lineHeight = titleLineHeight, fontWeight = FontWeight.Bold)
+    }
+    val artistStyle = remember(artistSize, artistLineHeight) {
+        TextStyle(fontSize = artistSize, lineHeight = artistLineHeight)
+    }
+    val titleLayout = remember(title, titleStyle, density) {
+        measurer.measure(
+            text = AnnotatedString(title),
+            style = titleStyle,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+    val artistLayout = remember(artist, artistStyle, density) {
+        measurer.measure(
+            text = AnnotatedString(artist),
+            style = artistStyle,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+    BoxWithConstraints(modifier = modifier) {
+        val viewportPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+        val titleWidthPx = titleLayout.size.width.toFloat()
+        val artistWidthPx = artistLayout.size.width.toFloat()
+        // The header's left edge is the small cover's right edge; all three final values are
+        // measured from there.
+        val leftFadePx = with(density) { REAR_LYRIC_LEFT_FEATHER_DP.dp.toPx() }
+            .coerceIn(0f, viewportPx * 0.35f)
+        val rightFadePx = with(density) { REAR_LYRIC_MARQUEE_FEATHER_DP.dp.toPx() }
+            .coerceAtMost(viewportPx * 0.25f)
+        val maxStartPx = (viewportPx - rightFadePx - 1f).coerceAtLeast(0f)
+        val titleStartPx = with(density) { REAR_LYRIC_TITLE_START_DP.dp.toPx() }
+            .coerceIn(0f, maxStartPx)
+        val artistStartPx = with(density) { REAR_LYRIC_ARTIST_START_DP.dp.toPx() }
+            .coerceIn(0f, maxStartPx)
+        val titleContentWidthPx = (viewportPx - titleStartPx - rightFadePx).coerceAtLeast(1f)
+        val artistContentWidthPx = (viewportPx - artistStartPx - rightFadePx).coerceAtLeast(1f)
+        val titleOverflow = titleWidthPx > titleContentWidthPx + 0.5f
+        val artistOverflow = artistWidthPx > artistContentWidthPx + 0.5f
+        val titleScrollPx = (titleWidthPx - titleContentWidthPx).coerceAtLeast(0f)
+        val artistScrollPx = (artistWidthPx - artistContentWidthPx).coerceAtLeast(0f)
+        // One shared animatable and one active-line id. In every resting state both lines are
+        // explicitly at offset 0; it is impossible for a finished pass to leave a stale offset
+        // on either line (or for both lines to be shifted at the same time).
+        val marqueeOffset = remember { Animatable(0f) }
+        var activeLine by remember { mutableStateOf(0) } // 0 = rest, 1 = title, 2 = artist
+        val speedPxPerSec = with(density) { REAR_LYRIC_MARQUEE_SPEED_DP_PER_SEC.dp.toPx() }
+
+        fun passDuration(distancePx: Float): Int =
+            ((distancePx / speedPxPerSec) * 1000f).roundToInt().coerceAtLeast(250)
+
+        LaunchedEffect(
+            title,
+            artist,
+            viewportPx,
+            titleOverflow,
+            artistOverflow,
+            titleScrollPx,
+            artistScrollPx,
+            titleStartPx,
+            artistStartPx,
+        ) {
+            activeLine = 0
+            marqueeOffset.snapTo(0f)
+            if (!titleOverflow && !artistOverflow) return@LaunchedEffect
+            while (true) {
+                if (titleOverflow) {
+                    activeLine = 1
+                    marqueeOffset.snapTo(0f)
+                    delay(REAR_LYRIC_MARQUEE_START_PAUSE_MS)
+                    marqueeOffset.animateTo(
+                        targetValue = titleScrollPx,
+                        animationSpec = tween(
+                            durationMillis = passDuration(titleScrollPx),
+                            easing = LinearEasing,
+                        ),
+                    )
+                    delay(REAR_LYRIC_MARQUEE_END_PAUSE_MS)
+                    marqueeOffset.animateTo(
+                        targetValue = 0f,
+                        animationSpec = tween(
+                            durationMillis = REAR_LYRIC_MARQUEE_RETURN_MS,
+                            easing = FastOutSlowInEasing,
+                        ),
+                    )
+                    marqueeOffset.snapTo(0f)
+                    activeLine = 0
+                }
+                if (artistOverflow) {
+                    activeLine = 2
+                    marqueeOffset.snapTo(0f)
+                    delay(REAR_LYRIC_MARQUEE_START_PAUSE_MS)
+                    marqueeOffset.animateTo(
+                        targetValue = artistScrollPx,
+                        animationSpec = tween(
+                            durationMillis = passDuration(artistScrollPx),
+                            easing = LinearEasing,
+                        ),
+                    )
+                    delay(REAR_LYRIC_MARQUEE_END_PAUSE_MS)
+                    marqueeOffset.animateTo(
+                        targetValue = 0f,
+                        animationSpec = tween(
+                            durationMillis = REAR_LYRIC_MARQUEE_RETURN_MS,
+                            easing = FastOutSlowInEasing,
+                        ),
+                    )
+                    marqueeOffset.snapTo(0f)
+                    activeLine = 0
+                }
+                delay(REAR_LYRIC_MARQUEE_CYCLE_PAUSE_MS)
+            }
+        }
+
+        Column(modifier = Modifier.fillMaxWidth()) {
+            RearMarqueeLine(
+                textLayout = titleLayout,
+                color = titleColor,
+                offsetPx = { if (activeLine == 1) marqueeOffset.value else 0f },
+                startPx = titleStartPx,
+                leftFadePx = leftFadePx,
+                rightFadePx = rightFadePx,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (artist.isNotBlank()) {
+                RearMarqueeLine(
+                    textLayout = artistLayout,
+                    color = artistColor,
+                    offsetPx = { if (activeLine == 2) marqueeOffset.value else 0f },
+                    startPx = artistStartPx,
+                    leftFadePx = leftFadePx,
+                    rightFadePx = rightFadePx,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RearMarqueeLine(
+    textLayout: TextLayoutResult,
+    color: Color,
+    offsetPx: () -> Float,
+    startPx: Float,
+    leftFadePx: Float,
+    rightFadePx: Float,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    val lineHeight = with(density) { textLayout.size.height.toDp() }
+    Box(
+        modifier = modifier
+            .height(lineHeight)
+            .clipToBounds()
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                // Draw the exact layout that was measured, instead of re-laying out the text
+                // through a wrapper Text. This guarantees the scroll target really reaches the
+                // end of very long artist strings and never silently rearranges glyphs.
+                drawText(
+                    textLayoutResult = textLayout,
+                    color = color,
+                    topLeft = Offset(startPx - offsetPx(), 0f),
+                )
+                val width = size.width.coerceAtLeast(1f)
+                val leftFade = leftFadePx.coerceIn(0f, width * 0.25f)
+                val rightFade = rightFadePx.coerceIn(0f, width * 0.25f)
+                if (leftFade > 0f || rightFade > 0f) {
+                    val stops = ArrayList<Pair<Float, Color>>(4)
+                    if (leftFade > 0f) {
+                        stops.add(0f to Color.Transparent)
+                        stops.add(leftFade / width to Color.Black)
+                    } else {
+                        stops.add(0f to Color.Black)
+                    }
+                    if (rightFade > 0f) {
+                        stops.add((1f - rightFade / width) to Color.Black)
+                        stops.add(1f to Color.Transparent)
+                    } else {
+                        stops.add(1f to Color.Black)
+                    }
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            colorStops = stops.toTypedArray(),
+                            startX = 0f,
+                            endX = width,
+                        ),
+                        blendMode = BlendMode.DstIn,
+                    )
+                }
+            },
+    )
 }
 
 private const val REAR_LYRIC_TAP_SEEK_DELAY_MS = 600L

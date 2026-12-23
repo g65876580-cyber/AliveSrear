@@ -23,7 +23,7 @@
   <img src="https://img.shields.io/badge/Status-0.x_preview-orange?style=flat-square" alt="0.x preview">
 </p>
 
-> **0.1.1 公开测试版**：功能和界面仍在完善，欢迎试用和反馈问题；暂不接受把它当成稳定版。
+> **0.1.2 公开测试版**：功能和界面仍在完善，欢迎试用和反馈问题；暂不接受把它当成稳定版。
 >
 > **非官方模块**：AliveSrear 与 AliveSmusic、Aura Player 官方没有隶属关系。
 
@@ -72,7 +72,7 @@ AliveSrear 是一个**独立、非官方的 LSPosed 模块**，不修改 AliveSm
 
 ## 安装
 
-1. 从 [GitHub Releases](https://github.com/g65876580-cyber/AliveSrear/releases) 下载 `AliveSrear-v0.1.1.apk`，适合 Android 13（API 33）及以上的小米妙享背屏设备。
+1. 从 [GitHub Releases](https://github.com/g65876580-cyber/AliveSrear/releases) 下载 `AliveSrear-v0.1.2.apk`，适合 Android 13（API 33）及以上的小米妙享背屏设备。
 2. 安装 APK，在 LSPosed 中启用 **AliveSrear** 模块，作用域**只勾选 `com.xiaomi.subscreencenter`**。
 3. 确认系统背屏设置中的「音乐服务」已打开；其它会注入背屏音乐页的模块请先停用，避免冲突。
 4. 打开桌面上的 **AliveSrear** 可配置外观、歌词与帧率等选项。
@@ -101,7 +101,7 @@ app/          上游 AliveSmusic 源码快照（背屏界面源自 Aura Player�
 .github/      Issue 表单与 Pull Request 模板
 ```
 
-发布用 APK 位于 GitHub Releases；本地 `dist/` 是构建产物，不纳入 Git。`v0.1.1` 为主要模块，仓库根目录保留上游项目的源码、许可证与归属记录。
+发布用 APK 位于 GitHub Releases；本地 `dist/` 是构建产物，不纳入 Git。`v0.1.2` 为主要模块，仓库根目录保留上游项目的源码、许可证与归属记录。
 
 ## 当前限制
 

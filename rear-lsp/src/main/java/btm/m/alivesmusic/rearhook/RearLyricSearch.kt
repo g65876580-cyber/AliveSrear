@@ -119,7 +119,7 @@ internal object RearLyricSearch {
     private fun lrclib(title: String, artist: String, durationMs: Long): Result? {
         val track = URLEncoder.encode(title, "UTF-8")
         val artistName = URLEncoder.encode(artist, "UTF-8")
-        val headers = mapOf("User-Agent" to "AliveSrear/0.1.0 (Android)")
+        val headers = mapOf("User-Agent" to "AliveSrear/0.1.1 (Android)")
         var json = httpGet(
             "https://lrclib.net/api/search?track_name=$track&artist_name=$artistName",
             headers,

@@ -152,7 +152,7 @@ private enum class SettingsPage { MAIN, AUTO_SEARCH_APPS }
 
 private val PreferencePadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
 private val FrameRateCapOptions = listOf(0, 30, 45, 60, 90, 120)
-private const val MODULE_VERSION = "0.1.0"
+private const val MODULE_VERSION = "0.1.1"
 private const val LYRIC_OFFSET_STEP_MS = 50
 
 // The same saturated badge palette as AliveSmusic's main settings page.

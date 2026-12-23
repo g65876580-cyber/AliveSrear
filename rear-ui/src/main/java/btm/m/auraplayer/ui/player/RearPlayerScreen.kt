@@ -837,7 +837,14 @@ fun RearPlayerScreen(
                 transitionSpec = { spatialSpec() },
                 label = "lyricsEndReserve",
             ) { mode ->
-                if (mode == RearDisplayMode.LYRICS) lyricsCoverSize + 8.dp else 0.dp
+                // In lyrics mode the title shares the top row with the panel's clock at the
+                // top right. Reserve enough of the right edge for the clock so long titles
+                // (which still scroll via basicMarquee) never run underneath it.
+                if (mode == RearDisplayMode.LYRICS) {
+                    maxOf(lyricsCoverSize + 8.dp, maxWidth * LYRICS_TITLE_RIGHT_RESERVE_FRACTION)
+                } else {
+                    0.dp
+                }
             }
             Column(
                 modifier = Modifier
@@ -993,6 +1000,7 @@ private fun RearEmptyState(ink: Color, subInk: Color) {
 }
 
 private const val REAR_LYRIC_TAP_SEEK_DELAY_MS = 600L
+private const val LYRICS_TITLE_RIGHT_RESERVE_FRACTION = 0.28f
 
 @Composable
 private fun RearEmbeddedLyricView(

@@ -6,6 +6,7 @@ AliveSrear 是独立的 LSPosed 模块，包名 `btm.m.alivesmusic.rearhook`，�
 
 - 关闭「简化息屏显示」后，模块不再强制背屏保持点亮；息屏与 AOD 行为交还系统。
 - 修正「简化息屏显示」设置项说明，不再提示关闭后会保持常亮。
+- 歌词页歌名现在会为右上角时间预留安全间距；歌名过长时会在缩短后的范围内滚动，不再被时间遮住。
 
 ## 安装
 
@@ -16,6 +17,10 @@ AliveSrear 是独立的 LSPosed 模块，包名 `btm.m.alivesmusic.rearhook`，�
 
 ## 校验
 
-发布包大小、SHA-256 与签名信息在构建后补充。
+- 文件：`AliveSrear-v0.1.2.apk`
+- 大小：6,111,842 字节
+- SHA-256：`dedec29b5fffd305ac9fd70c2e6841730929b14549c0158e8db8fce8984ea38e`
+- 签名证书：`CN=AliveS RearScreen, OU=Android, O=AliveS`（发布签名，非 debug 签名）
+- 版本：versionName `0.1.2`，versionCode `19`，targetSdk `36`
 
 许可证：AGPL-3.0-or-later。上游 AliveSmusic / Aura Player 等完整致谢与许可信息见根目录 [README.md](../README.md) 与 [NOTICE.md](../NOTICE.md)。

@@ -116,7 +116,7 @@ app/          上游 AliveSmusic 源码快照（背屏界面源自 Aura Player�
 > **本模块的代码纯 AI 编写，0 人工；引用的代码不包含在内。** 引用的第三方 / 上游代码归原作者所有，遵循各自许可证。
 
 - [g65876580-cyber](https://github.com/g65876580-cyber)：项目作者与维护者
-- DeepSeek：AI 编程助手，参与代码、文档与调试
+- [DeepSeek](https://www.deepseek.com)：AI 编程助手，参与代码、文档与调试
 
 ## 开发与测试环境
 

@@ -45,6 +45,7 @@ import androidx.savedstate.findViewTreeSavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import btm.m.auraplayer.AuraApplication
 import btm.m.auraplayer.AuraViewModel
+import btm.m.auraplayer.rear.RearScreenOffPage
 
 /**
  * A context whose resources come from the installed LSPosed module APK while its
@@ -132,6 +133,7 @@ class RearUiHostView(
     private var sleepTokenAod = false
     private var mainDisplayLastOffAtMs = 0L
     private var requestedFrameRate = Float.NaN
+    private var lyricsPageActive = false
     private var drawnFrames = 0
     private var lastFpsFrames = 0
 
@@ -243,6 +245,9 @@ class RearUiHostView(
         keepScreenOn = false
         requestedFrameRate = Float.NaN
         AppFrameRateCap.set(0)
+        lyricsPageActive = false
+        RearGestureGate.setHostVisible(false)
+        RearGestureGate.reset()
         super.onDetachedFromWindow()
     }
 
@@ -254,6 +259,21 @@ class RearUiHostView(
             updateAodState()
         }
         return super.dispatchTouchEvent(ev)
+    }
+
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        RearGestureGate.setHostVisible(isVisible)
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        if (visibility != View.VISIBLE) RearGestureGate.setHostVisible(false)
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility != View.VISIBLE) RearGestureGate.setHostVisible(false)
     }
 
     private fun registerAodListeners() {
@@ -336,9 +356,10 @@ class RearUiHostView(
             // This is the back-screen AOD state only. A dark main display must not trigger
             // the AOD frame cap when the back screen is still awake.
             val physicalAod = aodState.value
-            val effectiveAod = physicalAod && rearConfig.useAod
+            val effectiveAod =
+                physicalAod && rearConfig.screenOffPage == RearScreenOffPage.SIMPLIFIED
             LaunchedEffect(
-                rearConfig.useAod,
+                rearConfig.screenOffPage,
                 rearConfig.aodFrameRateCap,
                 rearConfig.screenOnFrameRateCap,
                 rearConfig.showFps,
@@ -368,7 +389,12 @@ class RearUiHostView(
             RearUiContent(
                 model = model,
                 isAodMode = effectiveAod,
+                isScreenOff = physicalAod,
                 onExit = onExit,
+                onLyricsPageChanged = {
+                    lyricsPageActive = it
+                    Log.i(AOD_TAG, "lyricsPageActive=$it")
+                },
             )
         }
         addView(

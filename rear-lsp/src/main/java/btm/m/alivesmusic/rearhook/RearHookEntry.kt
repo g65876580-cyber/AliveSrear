@@ -32,6 +32,12 @@ class RearHookEntry : IXposedHookLoadPackage {
             XposedBridge.log("${SmartAssistantWhitelistHook.TAG} 帧率限制 hook 安装失败: ${t.message}")
             XposedBridge.log(t)
         }
+        try {
+            SubScreenGestureHook.install(lpparam)
+        } catch (t: Throwable) {
+            XposedBridge.log("${SmartAssistantWhitelistHook.TAG} 手势优先 hook 安装失败: ${t.message}")
+            XposedBridge.log(t)
+        }
     }
 
     /**

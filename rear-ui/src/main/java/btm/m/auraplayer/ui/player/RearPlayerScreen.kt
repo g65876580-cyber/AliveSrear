@@ -2,6 +2,7 @@
 package btm.m.auraplayer.ui.player
 
 import android.graphics.Color as AndroidColor
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.content.Context
 import android.content.Intent
@@ -17,7 +18,10 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDp
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.Canvas
@@ -87,7 +91,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -120,6 +128,7 @@ import btm.m.auraplayer.playback.PlayerTheme
 import btm.m.auraplayer.rear.REAR_LYRIC_OFFSET_LIMIT_MS
 import btm.m.auraplayer.rear.REAR_BATTERY_OFFSET_LIMIT
 import btm.m.auraplayer.rear.RearColorMode
+import btm.m.auraplayer.rear.RearScreenOffPage
 import btm.m.auraplayer.rear.LocalRearSafeInsetsOverride
 import btm.m.auraplayer.rear.REAR_UI_SCALE_MAX
 import btm.m.auraplayer.rear.REAR_UI_SCALE_MIN
@@ -136,6 +145,7 @@ import btm.m.auraplayer.ui.fitCoverAspectRatio
 import btm.m.auraplayer.ui.rememberCoverAspectRatio
 import btm.m.auraplayer.rearui.LocalRearUiPreviewMode
 import btm.m.auraplayer.rearui.LocalRearUiPreviewModeChange
+import btm.m.auraplayer.rearui.RearGestureGate
 import btm.m.auraplayer.rearui.RearUiPreviewMode
 import btm.m.auraplayer.ui.tr
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -160,9 +170,11 @@ private enum class RearDisplayMode {
 fun RearPlayerScreen(
     model: AuraViewModel,
     isAodMode: Boolean,
+    isScreenOff: Boolean = isAodMode,
     lyricFont: Typeface? = null,
     onExit: () -> Unit = {},
     backgroundOnly: Boolean = false,
+    onLyricsPageChanged: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as AuraApplication
@@ -217,11 +229,61 @@ fun RearPlayerScreen(
             rearLyricsMode = previewMode == RearUiPreviewMode.LYRICS
         }
     }
+    val screenOffPage = rearConfig.screenOffPage
+    val forcedScreenOffPage = if (
+        isScreenOff && (screenOffPage == RearScreenOffPage.CONTROL || screenOffPage == RearScreenOffPage.LYRICS)
+    ) {
+        screenOffPage
+    } else {
+        null
+    }
+    val showSimplifiedAod = isAodMode && forcedScreenOffPage == null
+    var previousScreenOff by remember { mutableStateOf(isScreenOff) }
+    var pageBeforeScreenOff by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(isScreenOff, screenOffPage, rearConfig.restorePageOnWake) {
+        if (previewMode == null) {
+            val screenOffChanged = isScreenOff != previousScreenOff
+            val pageOverride =
+                screenOffPage == RearScreenOffPage.CONTROL || screenOffPage == RearScreenOffPage.LYRICS
+            if (isScreenOff) {
+                if (screenOffChanged) {
+                    pageBeforeScreenOff = rearLyricsMode
+                }
+                if (pageOverride) {
+                    setRearLyricsMode(screenOffPage == RearScreenOffPage.LYRICS)
+                }
+            } else if (screenOffChanged) {
+                if (rearConfig.restorePageOnWake) {
+                    pageBeforeScreenOff?.let { setRearLyricsMode(it) }
+                } else if (pageOverride) {
+                    setRearLyricsMode(screenOffPage == RearScreenOffPage.LYRICS)
+                }
+                pageBeforeScreenOff = null
+            }
+        }
+        previousScreenOff = isScreenOff
+    }
     val displayMode = when {
-        previewMode == RearUiPreviewMode.AOD || isAodMode -> RearDisplayMode.AOD
+        forcedScreenOffPage == RearScreenOffPage.LYRICS -> RearDisplayMode.LYRICS
+        forcedScreenOffPage == RearScreenOffPage.CONTROL -> RearDisplayMode.CONTROL
+        showSimplifiedAod -> RearDisplayMode.AOD
         previewMode == RearUiPreviewMode.LYRICS -> RearDisplayMode.LYRICS
         rearLyricsMode -> RearDisplayMode.LYRICS
         else -> RearDisplayMode.CONTROL
+    }
+    val lyricsPageActive = displayMode == RearDisplayMode.LYRICS
+    LaunchedEffect(lyricsPageActive) {
+        onLyricsPageChanged(lyricsPageActive)
+    }
+    LaunchedEffect(displayMode) {
+        val isLyrics = displayMode == RearDisplayMode.LYRICS
+        RearGestureGate.setPageFlags(
+            lyricsActive = isLyrics,
+            controlActive = displayMode == RearDisplayMode.CONTROL,
+        )
+        if (!isLyrics) {
+            RearGestureGate.clearLyricsRegion()
+        }
     }
     val batteryVisible = rearConfig.showBattery && displayMode != RearDisplayMode.LYRICS
     val batteryVisibility = updateTransition(batteryVisible, label = "rearBatteryVisibility")
@@ -244,13 +306,13 @@ fun RearPlayerScreen(
     }
 
     val lyricSpec = remember(resolvedAppearance.lyricTheme) { lyricThemeSpec(resolvedAppearance.lyricTheme) }
-    val lyricInkBlend = if (!amoledBlack && !isAodMode && resolvedAppearance.lyricTheme != btm.m.auraplayer.playback.LyricTheme.BLUR) {
+    val lyricInkBlend = if (!amoledBlack && !showSimplifiedAod && resolvedAppearance.lyricTheme != btm.m.auraplayer.playback.LyricTheme.BLUR) {
         lyricsAlpha.coerceIn(0f, 1f)
     } else {
         0f
     }
     val baseInk = when {
-        isAodMode -> Color.White
+        showSimplifiedAod -> Color.White
         resolvedAppearance.theme == PlayerTheme.MATERIAL && expressiveColors != null -> expressiveColors.onSurface
         resolvedAppearance.theme == PlayerTheme.ONE && oneUiColors != null -> oneUiColors.text
         oklabAmbient != null -> oklabAmbient.activeInk
@@ -258,7 +320,7 @@ fun RearPlayerScreen(
         else -> Color.White
     }
     val baseSubInk = when {
-        isAodMode -> Color.White.copy(alpha = 0.72f)
+        showSimplifiedAod -> Color.White.copy(alpha = 0.72f)
         resolvedAppearance.theme == PlayerTheme.MATERIAL && expressiveColors != null -> expressiveColors.onSurfaceVariant
         resolvedAppearance.theme == PlayerTheme.ONE && oneUiColors != null -> oneUiColors.subText
         oklabAmbient != null -> oklabAmbient.secondaryInk
@@ -273,7 +335,7 @@ fun RearPlayerScreen(
         label = "rearBgAlpha",
     ) { mode -> if (mode == RearDisplayMode.AOD) 0f else 1f }
 
-    val baseSurfaceColor = if (isLightPalette && !isAodMode) Color(0xFFF6F5FA) else Color.Black
+    val baseSurfaceColor = if (isLightPalette && !showSimplifiedAod) Color(0xFFF6F5FA) else Color.Black
     val rearBackdrop = rememberLayerBackdrop {
         drawRect(baseSurfaceColor)
         drawContent()
@@ -709,12 +771,29 @@ fun RearPlayerScreen(
                 )
             }
             // Lyrics layer, flush left-aligned with info & blurred/faded on mode switch
+            val gestureDensity = LocalDensity.current
+            val gestureSideInsetPx = with(gestureDensity) { 32.dp.toPx() }
+            val gestureBottomInsetPx = with(gestureDensity) { 26.dp.toPx() }
             if (lyricsAlpha > 0.01f) {
+                DisposableEffect(Unit) {
+                    onDispose { RearGestureGate.clearLyricsRegion() }
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(top = lyricsTopPadding)
                         .graphicsLayer { alpha = lyricsAlpha }
+                        .onGloballyPositioned { coordinates ->
+                            val bounds = coordinates.boundsInWindow()
+                            RearGestureGate.setLyricsRegion(
+                                RectF(
+                                    bounds.left + gestureSideInsetPx,
+                                    bounds.top,
+                                    bounds.right - gestureSideInsetPx,
+                                    bounds.bottom - gestureBottomInsetPx,
+                                ),
+                            )
+                        }
                         .then(
                             if (lyricsBlur > 0.2.dp) {
                                 Modifier.blur(lyricsBlur, BlurredEdgeTreatment.Unbounded)
@@ -834,6 +913,7 @@ fun RearPlayerScreen(
                 artistColor = subInk,
                 displayMode = displayMode,
                 swipeEnabled = rearConfig.swipeTracks && displayMode == RearDisplayMode.CONTROL,
+                swipeHapticEnabled = rearConfig.swipeTracksHaptic,
                 swipeState = trackSwipeState,
                 onNext = model::next,
                 onPrevious = model::previous,
@@ -1022,6 +1102,24 @@ private const val REAR_LYRIC_MARQUEE_CYCLE_PAUSE_MS = 850L
  * are explicitly zero in every resting phase. The text is drawn from the same measured layout
  * that calculates the scroll target, so very long artist strings are fully traversed.
  */
+private fun Modifier.titleSwipeVisual(
+    enabled: Boolean,
+    offsetX: Float,
+    progress: Float,
+): Modifier {
+    if (!enabled) return this
+    return offset { IntOffset(offsetX.roundToInt(), 0) }.graphicsLayer {
+        alpha = 1f - 0.5f * progress
+        val blurPx = 4.dp.toPx() * progress
+        renderEffect = if (blurPx > 0.1f) {
+            BlurEffect(blurPx, blurPx, TileMode.Decal)
+        } else {
+            null
+        }
+    }
+}
+
+
 @Composable
 private fun RearTitleHeader(
     title: String,
@@ -1034,6 +1132,7 @@ private fun RearTitleHeader(
     artistColor: Color,
     displayMode: RearDisplayMode,
     swipeEnabled: Boolean,
+    swipeHapticEnabled: Boolean,
     swipeState: TrackSwipeState,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
@@ -1055,6 +1154,8 @@ private fun RearTitleHeader(
             swipeState.offsetX = 0f
         }
     }
+    val swipeOffsetX = if (swipeEnabled) swipeState.offsetX else 0f
+    val swipeProgress = if (swipeEnabled) swipeState.progress else 0f
     Box(modifier = modifier) {
         Column(
             modifier = Modifier
@@ -1062,10 +1163,6 @@ private fun RearTitleHeader(
                 .then(
                     if (swipeEnabled) {
                         Modifier
-                            .graphicsLayer {
-                                translationX = swipeState.offsetX
-                                alpha = 1f - 0.5f * swipeState.progress
-                            }
                             .playerTrackSwipe(
                                 enabled = true,
                                 state = swipeState,
@@ -1111,6 +1208,7 @@ private fun RearTitleHeader(
                     maxLines = 1,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .titleSwipeVisual(swipeEnabled, swipeOffsetX, swipeProgress)
                         .basicMarquee(),
                 )
                 if (displayMode != RearDisplayMode.AOD) {
@@ -1121,7 +1219,9 @@ private fun RearTitleHeader(
                         lineHeight = artistLineHeight,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .titleSwipeVisual(swipeEnabled, swipeOffsetX, swipeProgress),
                     )
                 }
             }
@@ -1129,6 +1229,7 @@ private fun RearTitleHeader(
         if (swipeEnabled) {
             TrackSwipeHint(
                 state = swipeState,
+                hapticEnabled = swipeHapticEnabled,
                 ink = titleColor,
                 modifier = Modifier.matchParentSize(),
             )
@@ -1139,11 +1240,35 @@ private fun RearTitleHeader(
 @Composable
 private fun TrackSwipeHint(
     state: TrackSwipeState,
+    hapticEnabled: Boolean,
     ink: Color,
     modifier: Modifier = Modifier,
 ) {
     val direction by remember { derivedStateOf { state.direction } }
     if (direction == 0) return
+    val pastThreshold by remember { derivedStateOf { state.pastThreshold } }
+    val bounce = remember { Animatable(1f) }
+    val haptics = LocalHapticFeedback.current
+    LaunchedEffect(pastThreshold) {
+        if (pastThreshold) {
+            if (hapticEnabled) {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            }
+            bounce.snapTo(1.18f)
+            bounce.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.35f, stiffness = 460f),
+            )
+        } else {
+            bounce.snapTo(1f)
+        }
+    }
+    val bounceScale = bounce.value
+    val hintBlur by animateDpAsState(
+        targetValue = if (pastThreshold) 0.dp else 6.dp,
+        animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
+        label = "swipeHintBlur",
+    )
     Box(
         modifier = modifier.padding(
             start = if (direction < 0) 4.dp else 12.dp,
@@ -1156,12 +1281,11 @@ private fun TrackSwipeHint(
                 .graphicsLayer {
                     val progress = state.progress
                     alpha = (0.25f + 0.75f * progress).coerceIn(0f, 1f)
-                    val scale = 0.94f + 0.06f * progress
+                    val scale = (0.94f + 0.06f * progress) * bounceScale
                     scaleX = scale
                     scaleY = scale
-                    // The whole capsule starts heavily blurred and sharpens as the swipe
-                    // progresses, becoming crisp once the switch threshold is reached.
-                    val blurPx = 10.dp.toPx() * (1f - progress)
+                    // Stay softly blurred until the threshold, then sharpen over ~190ms.
+                    val blurPx = hintBlur.toPx()
                     renderEffect = if (blurPx > 0.1f) {
                         BlurEffect(blurPx, blurPx, TileMode.Decal)
                     } else {
@@ -1516,8 +1640,10 @@ private fun RearPillSlider(
     val onFinishedState by rememberUpdatedState(onFinished)
     val latestValue by rememberUpdatedState(value.coerceIn(0f, 1f))
     val clamped = value.coerceIn(0f, 1f)
+    val regionKey = remember { Any() }
     Canvas(
         modifier = modifier
+            .claimHorizontalSystemGesture(regionKey)
             .pointerInput(Unit) {
                 var dragFraction = 0f
                 detectHorizontalDragGestures(
@@ -1672,6 +1798,7 @@ private fun RearVolumeBar(
     var systemValue by remember {
         mutableFloatStateOf(manager.getStreamVolume(AudioManager.STREAM_MUSIC) / max.toFloat())
     }
+    var clickValue by remember { mutableStateOf<Float?>(null) }
     var previewValue by remember { mutableFloatStateOf(systemValue) }
     var dragging by remember { mutableStateOf(false) }
     var showAdjustIcons by remember { mutableStateOf(false) }
@@ -1680,7 +1807,12 @@ private fun RearVolumeBar(
     LaunchedEffect(manager, isPreview) {
         while (true) {
             if (!dragging && !isPreview) {
-                systemValue = manager.getStreamVolume(AudioManager.STREAM_MUSIC) / max.toFloat()
+                val actual = manager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                val target = clickValue
+                if (target == null || (target * max).roundToInt() != actual) {
+                    clickValue = null
+                    systemValue = actual / max.toFloat()
+                }
             }
             delay(300)
         }
@@ -1693,6 +1825,11 @@ private fun RearVolumeBar(
         }
     }
     val value = if (isPreview) previewValue else systemValue
+    val animatedValue by animateFloatAsState(
+        targetValue = value,
+        animationSpec = if (dragging) snap() else tween(200, easing = FastOutSlowInEasing),
+        label = "rearVolumeValue",
+    )
     fun applyValue(next: Float) {
         val clamped = next.coerceIn(0f, 1f)
         if (isPreview) {
@@ -1705,9 +1842,11 @@ private fun RearVolumeBar(
     fun nudge(delta: Int) {
         revealTick++
         if (isPreview) {
-            applyValue(value + delta / max.toFloat())
+            applyValue(value + delta * VOLUME_CLICK_STEP)
         } else {
-            systemValue = stepMediaVolume(manager, max, increase = delta > 0)
+            val next = ((clickValue ?: value) + delta * VOLUME_CLICK_STEP).coerceIn(0f, 1f)
+            clickValue = next
+            applyValue(next)
         }
     }
     val showGlyphs = showAdjustIcons || dragging
@@ -1730,7 +1869,7 @@ private fun RearVolumeBar(
         }
         Spacer(Modifier.width(2.dp))
         RearPillSlider(
-            value = value,
+            value = animatedValue,
             activeColor = ink.copy(alpha = 0.85f),
             trackColor = ink.copy(alpha = 0.22f),
             modifier = Modifier
@@ -1738,6 +1877,7 @@ private fun RearVolumeBar(
                 .fillMaxHeight(),
             onChange = { next ->
                 dragging = true
+                clickValue = null
                 applyValue(next)
             },
             onFinished = {

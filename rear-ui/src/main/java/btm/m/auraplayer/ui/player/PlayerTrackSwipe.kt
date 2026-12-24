@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package btm.m.auraplayer.ui.player
 
+import android.util.Log
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
@@ -77,13 +78,19 @@ internal fun Modifier.playerTrackSwipe(
 ): Modifier {
     val onNext by rememberUpdatedState(next)
     val onPrevious by rememberUpdatedState(previous)
-    return pointerInput(enabled, state) {
+    val claimModifier = if (enabled) {
+        Modifier.claimHorizontalSystemGesture(state)
+    } else {
+        Modifier
+    }
+    return claimModifier.pointerInput(enabled, state) {
         if (!enabled) return@pointerInput
         var rawDelta = 0f
         detectHorizontalDragGestures(
             onDragStart = {
                 rawDelta = state.offsetX
                 state.dragging = true
+                Log.i("[AliveSmusicRear]", "trackSwipe start offset=${state.offsetX}")
             },
             onDragCancel = {
                 state.dragging = false
@@ -91,6 +98,7 @@ internal fun Modifier.playerTrackSwipe(
             },
             onDragEnd = {
                 val finalOffset = state.offsetX
+                Log.i("[AliveSmusicRear]", "trackSwipe end offset=$finalOffset")
                 state.dragging = false
                 state.releaseTick++
                 if (finalOffset <= -state.thresholdPx) {

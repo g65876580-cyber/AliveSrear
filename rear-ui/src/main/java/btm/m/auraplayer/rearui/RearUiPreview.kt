@@ -239,6 +239,7 @@ internal fun RearUiPreview(
                         RearUiContent(
                             model = model,
                             isAodMode = mode == RearUiPreviewMode.AOD,
+                            isScreenOff = false,
                         )
                         if (metrics.hasCutout) {
                             CameraCutoutOverlay(metrics)

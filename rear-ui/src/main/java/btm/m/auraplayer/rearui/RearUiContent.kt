@@ -28,8 +28,10 @@ import top.yukonga.miuix.kmp.theme.lightColorScheme
 fun RearUiContent(
     model: AuraViewModel,
     isAodMode: Boolean,
+    isScreenOff: Boolean = isAodMode,
     onExit: () -> Unit = {},
     backgroundOnly: Boolean = false,
+    onLyricsPageChanged: (Boolean) -> Unit = {},
 ) {
     val app = LocalContext.current.applicationContext as AuraApplication
     val settings = app.settings.value
@@ -63,9 +65,11 @@ fun RearUiContent(
             RearPlayerScreen(
                 model = model,
                 isAodMode = isAodMode,
+                isScreenOff = isScreenOff,
                 lyricFont = lyricFont,
                 onExit = onExit,
                 backgroundOnly = backgroundOnly,
+                onLyricsPageChanged = onLyricsPageChanged,
             )
         }
     }

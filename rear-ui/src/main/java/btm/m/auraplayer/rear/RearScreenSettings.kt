@@ -41,11 +41,19 @@ enum class RearColorMode {
     DARK,
 }
 
+enum class RearScreenOffPage {
+    KEEP,
+    CONTROL,
+    LYRICS,
+    SIMPLIFIED,
+}
+
 data class RearScreenConfig(
     val theme: PlayerTheme = PlayerTheme.AURORA,
     val colorMode: RearColorMode = RearColorMode.SYSTEM,
     val amoledBlack: Boolean = false,
-    val useAod: Boolean = true,
+    val screenOffPage: RearScreenOffPage = RearScreenOffPage.SIMPLIFIED,
+    val restorePageOnWake: Boolean = false,
     val aodFrameRateCap: Int = 0,
     val screenOnFrameRateCap: Int = 0,
     val showFps: Boolean = false,
@@ -53,6 +61,7 @@ data class RearScreenConfig(
     val lyricFontRevision: Long = 0L,
     val showVolume: Boolean = true,
     val swipeTracks: Boolean = true,
+    val swipeTracksHaptic: Boolean = true,
     val lyricSize: LyricSize = LyricSize.EXTRA_SMALL,
     val lyricSpacing: RearLyricSpacing = RearLyricSpacing.NORMAL,
     /**
@@ -137,7 +146,8 @@ object RearScreenCodec {
         .put("theme", config.theme.name)
         .put("colorMode", config.colorMode.name)
         .put("amoledBlack", config.amoledBlack)
-        .put("useAod", config.useAod)
+        .put("screenOffPage", config.screenOffPage.name)
+        .put("restorePageOnWake", config.restorePageOnWake)
         .put("aodFrameRateCap", config.aodFrameRateCap)
         .put("screenOnFrameRateCap", config.screenOnFrameRateCap)
         .put("showFps", config.showFps)
@@ -145,6 +155,7 @@ object RearScreenCodec {
         .put("lyricFontRevision", config.lyricFontRevision)
         .put("showVolume", config.showVolume)
         .put("swipeTracks", config.swipeTracks)
+        .put("swipeTracksHaptic", config.swipeTracksHaptic)
         .put("lyricSize", config.lyricSize.name)
         .put("lyricSpacing", config.lyricSpacing.name)
         .put("lyricOffsetMs", config.lyricOffsetMs.coerceIn(-REAR_LYRIC_OFFSET_LIMIT_MS, REAR_LYRIC_OFFSET_LIMIT_MS))
@@ -226,7 +237,16 @@ object RearScreenCodec {
                 RearColorMode.entries.firstOrNull { it.name == name } ?: defaults.colorMode
             },
             amoledBlack = json.optBoolean("amoledBlack", defaults.amoledBlack),
-            useAod = json.optBoolean("useAod", defaults.useAod),
+            screenOffPage = if (json.has("screenOffPage")) {
+                json.optString("screenOffPage").let { name ->
+                    RearScreenOffPage.entries.firstOrNull { it.name == name } ?: defaults.screenOffPage
+                }
+            } else if (json.has("useAod") && !json.optBoolean("useAod", true)) {
+                RearScreenOffPage.KEEP
+            } else {
+                defaults.screenOffPage
+            },
+            restorePageOnWake = json.optBoolean("restorePageOnWake", defaults.restorePageOnWake),
             aodFrameRateCap = json.optInt("aodFrameRateCap", defaults.aodFrameRateCap),
             screenOnFrameRateCap = json.optInt("screenOnFrameRateCap", defaults.screenOnFrameRateCap),
             showFps = json.optBoolean("showFps", defaults.showFps),
@@ -234,6 +254,7 @@ object RearScreenCodec {
             lyricFontRevision = json.optLong("lyricFontRevision", defaults.lyricFontRevision),
             showVolume = json.optBoolean("showVolume", defaults.showVolume),
             swipeTracks = json.optBoolean("swipeTracks", defaults.swipeTracks),
+            swipeTracksHaptic = json.optBoolean("swipeTracksHaptic", defaults.swipeTracksHaptic),
             lyricSize = json.optString("lyricSize").let { name ->
                 LyricSize.entries.firstOrNull { it.name == name } ?: defaults.lyricSize
             },

@@ -132,6 +132,7 @@ import btm.m.auraplayer.rear.REAR_UI_SCALE_MIN
 import btm.m.auraplayer.rear.RearColorMode
 import btm.m.auraplayer.rear.RearLyricSpacing
 import btm.m.auraplayer.rear.RearScreenConfig
+import btm.m.auraplayer.rear.RearScreenOffPage
 import btm.m.auraplayer.rear.RearScreenSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -208,7 +209,7 @@ private enum class SettingsCategory(val title: String, val summary: String) {
 
 private val PreferencePadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
 private val FrameRateCapOptions = listOf(0, 30, 45, 60, 90, 120)
-private const val MODULE_VERSION = "0.1.4"
+private const val MODULE_VERSION = "0.2.0"
 private const val LYRIC_OFFSET_STEP_MS = 50
 
 // The same saturated badge palette as AliveSmusic's main settings page.
@@ -1642,6 +1643,13 @@ private fun MainSettingsPage(
                             icon = ImageVector.vectorResource(R.drawable.ic_rear_swap_horiz),
                             accent = BadgeGreen,
                         ) { checked -> persistRear { it.copy(swipeTracks = checked) } }
+                        SettingsSwitchPreference(
+                            title = "滑动切歌震动",
+                            summary = "滑过切歌阈值时震动一次提示，可单独关闭",
+                            checked = rearConfig.swipeTracksHaptic,
+                            icon = ImageVector.vectorResource(R.drawable.ic_rear_swap_horiz),
+                            accent = BadgePurple,
+                        ) { checked -> persistRear { it.copy(swipeTracksHaptic = checked) } }
                     }
                 }
             }
@@ -1649,13 +1657,17 @@ private fun MainSettingsPage(
             if (performanceVisible) {
                 pageItem(key = "performance") {
                     SettingsSection("息屏与性能") {
+                        ScreenOffPagePreference(
+                            selected = rearConfig.screenOffPage,
+                            onSelect = { page -> persistRear { it.copy(screenOffPage = page) } },
+                        )
                         SettingsSwitchPreference(
-                            title = "简化息屏显示",
-                            summary = "开启后息屏只显示封面和歌名；关闭后息屏时保持正常界面",
-                            checked = rearConfig.useAod,
-                            icon = MiuixIcons.Symbol.Sleep.toImageVector(),
-                            accent = BadgeIndigo,
-                        ) { checked -> persistRear { it.copy(useAod = checked) } }
+                            title = "点亮后恢复先前界面",
+                            summary = "开启后点亮背屏会回到熄屏前的页面；关闭时按「熄屏后页面」重置",
+                            checked = rearConfig.restorePageOnWake,
+                            icon = MiuixIcons.Symbol.Reset.toImageVector(),
+                            accent = BadgeOrange,
+                        ) { checked -> persistRear { it.copy(restorePageOnWake = checked) } }
                         OptionDropdownPreference(
                             title = "AOD 帧率",
                             options = FrameRateCapOptions,
@@ -2770,6 +2782,55 @@ private fun ZeroTickSliderPreference(
 }
 
 @Composable
+private fun ScreenOffPagePreference(
+    selected: RearScreenOffPage,
+    onSelect: (RearScreenOffPage) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(PreferencePadding),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SettingsIconBadge(
+                ImageVector.vectorResource(R.drawable.ic_rear_swap_horiz),
+                BadgeBlue,
+            )
+            Spacer(Modifier.width(4.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = "熄屏后页面",
+                    style = MiuixTheme.textStyles.body1,
+                    color = MiuixTheme.colorScheme.onBackground,
+                )
+                Text(
+                    text = "熄屏时显示所选页面；选择控制或歌词界面时，点亮后也会重置到该页面。",
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RearScreenOffPage.entries.forEach { page ->
+                PreviewModeChip(
+                    label = screenOffPageLabel(page),
+                    selected = selected == page,
+                    onClick = { onSelect(page) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun PreviewModeChip(
     label: String,
     selected: Boolean,
@@ -3216,6 +3277,13 @@ private suspend fun restartBackScreenWithRoot(): Boolean = withContext(Dispatche
 }
 
 private fun frameRateCapLabel(cap: Int): String = if (cap <= 0) "跟随系统" else "$cap 帧"
+
+private fun screenOffPageLabel(page: RearScreenOffPage): String = when (page) {
+    RearScreenOffPage.KEEP -> "保持当前"
+    RearScreenOffPage.CONTROL -> "控制"
+    RearScreenOffPage.LYRICS -> "歌词"
+    RearScreenOffPage.SIMPLIFIED -> "简化息屏"
+}
 
 private fun lyricOffsetLabel(ms: Int): String = when {
     ms > 0 -> "延后 ${ms} ms"

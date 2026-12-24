@@ -2,6 +2,7 @@
 package btm.m.auraplayer.ui.player
 
 import android.media.AudioManager
+import android.graphics.RectF
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -9,16 +10,20 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.disabled
+import btm.m.auraplayer.rearui.RearGestureGate
 
 /** Simplified version of AliveSmusic's scrub gesture for the module's generic media sessions. */
 internal fun Modifier.playerScrubGesture(
@@ -83,6 +88,24 @@ internal fun HyperGlowDragOverlay(
                 cornerRadius = androidx.compose.ui.geometry.CornerRadius(2f, 2f),
             )
         }
+    }
+}
+
+/** Ten +/- taps cover the full media volume range; dragging remains continuous. */
+internal const val VOLUME_CLICK_STEP = 0.1f
+
+/** Claims system gestures that start inside one of our horizontal controls. */
+@Composable
+internal fun Modifier.claimHorizontalSystemGesture(key: Any): Modifier {
+    DisposableEffect(key) {
+        onDispose { RearGestureGate.clearHorizontalRegion(key) }
+    }
+    return onGloballyPositioned { coordinates ->
+        val bounds = coordinates.boundsInWindow()
+        RearGestureGate.setHorizontalRegion(
+            key,
+            RectF(bounds.left, bounds.top, bounds.right, bounds.bottom),
+        )
     }
 }
 

@@ -8,6 +8,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -160,6 +161,7 @@ internal fun OneUiPlayerProgressSlider(
     val onFinishedState by rememberUpdatedState(onFinished)
     val latestValue = rememberUpdatedState(value.coerceIn(0f, 1f))
     val haptics = LocalHapticFeedback.current
+    val regionKey = remember { Any() }
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
 
@@ -177,7 +179,9 @@ internal fun OneUiPlayerProgressSlider(
     val displayed = if (dragging) dragFraction else latestValue.value
 
     Canvas(
-        modifier = modifier.playerScrubGesture(
+        modifier = modifier
+            .claimHorizontalSystemGesture(regionKey)
+            .playerScrubGesture(
             enabled = enabled,
             displayedValue = displayed,
             currentValue = { latestValue.value },
@@ -393,14 +397,27 @@ internal fun OneUiPlayerVolumeSlider(
         mutableFloatStateOf(manager.getStreamVolume(AudioManager.STREAM_MUSIC) / max.toFloat())
     }
     var dragging by remember { mutableStateOf(false) }
+    var clickValue by remember { mutableStateOf<Float?>(null) }
 
     LaunchedEffect(manager, usbActive) {
         while (true) {
-            if (!dragging && !usbActive) value = manager.getStreamVolume(AudioManager.STREAM_MUSIC) / max.toFloat()
+            if (!dragging && !usbActive) {
+                val actual = manager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                val target = clickValue
+                if (target == null || (target * max).roundToInt() != actual) {
+                    clickValue = null
+                    value = actual / max.toFloat()
+                }
+            }
             delay(300)
         }
     }
     val displayedValue = if (usbActive) (if (dragging) value else effectsState.usbVolume) else value
+    val animatedVolume by animateFloatAsState(
+        targetValue = displayedValue,
+        animationSpec = if (dragging || usbActive) snap() else tween(200, easing = FastOutSlowInEasing),
+        label = "oneUiVolume",
+    )
     val sliderEnabled = usbActive || !manager.isVolumeFixed
     val volumeDownInteraction = remember { MutableInteractionSource() }
     val volumeUpInteraction = remember { MutableInteractionSource() }
@@ -419,8 +436,14 @@ internal fun OneUiPlayerVolumeSlider(
                     enabled = sliderEnabled,
                     role = Role.Button,
                 ) {
-                    value = if (usbActive) effects.stepUsbVolume(increase = false, showHud = false)
-                    else stepMediaVolume(manager, max, increase = false)
+                    if (usbActive) {
+                        value = effects.stepUsbVolume(increase = false, showHud = false)
+                    } else {
+                        val next = ((clickValue ?: value) - VOLUME_CLICK_STEP).coerceIn(0f, 1f)
+                        clickValue = next
+                        value = next
+                        manager.setStreamVolume(AudioManager.STREAM_MUSIC, (next * max).roundToInt(), 0)
+                    }
                 },
             contentAlignment = Alignment.Center,
         ) {
@@ -434,12 +457,13 @@ internal fun OneUiPlayerVolumeSlider(
         Spacer(Modifier.width(8.dp))
         Box(Modifier.weight(1f).fillMaxHeight()) {
             OneUiPlayerProgressSlider(
-                value = displayedValue,
+                value = animatedVolume,
                 label = tr("media_volume", "媒体音量"),
                 colors = colors,
                 modifier = Modifier.fillMaxSize(),
                 onChange = { next ->
                     dragging = true
+                    clickValue = null
                     value = next
                     if (usbActive) {
                         effects.setUsbVolume(next, showHud = false)
@@ -451,7 +475,7 @@ internal fun OneUiPlayerVolumeSlider(
                 enabled = sliderEnabled,
             )
             HyperGlowDragOverlay(
-                fraction = displayedValue,
+                fraction = animatedVolume,
                 active = dragging && sliderEnabled,
                 accentColor = colors.accent,
                 isLightSurface = !colors.dark,
@@ -471,8 +495,14 @@ internal fun OneUiPlayerVolumeSlider(
                     enabled = sliderEnabled,
                     role = Role.Button,
                 ) {
-                    value = if (usbActive) effects.stepUsbVolume(increase = true, showHud = false)
-                    else stepMediaVolume(manager, max, increase = true)
+                    if (usbActive) {
+                        value = effects.stepUsbVolume(increase = true, showHud = false)
+                    } else {
+                        val next = ((clickValue ?: value) + VOLUME_CLICK_STEP).coerceIn(0f, 1f)
+                        clickValue = next
+                        value = next
+                        manager.setStreamVolume(AudioManager.STREAM_MUSIC, (next * max).roundToInt(), 0)
+                    }
                 },
             contentAlignment = Alignment.Center,
         ) {

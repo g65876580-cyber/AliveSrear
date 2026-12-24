@@ -49,11 +49,15 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -61,7 +65,10 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -75,18 +82,22 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -95,8 +106,10 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -113,6 +126,7 @@ import btm.m.auraplayer.playback.TokyoSceneTime
 import btm.m.auraplayer.rear.REAR_LYRIC_BLUR_MAX
 import btm.m.auraplayer.rear.REAR_LYRIC_OFFSET_LIMIT_MS
 import btm.m.auraplayer.rear.REAR_UI_OFFSET_LIMIT
+import btm.m.auraplayer.rear.REAR_BATTERY_OFFSET_LIMIT
 import btm.m.auraplayer.rear.REAR_UI_SCALE_MAX
 import btm.m.auraplayer.rear.REAR_UI_SCALE_MIN
 import btm.m.auraplayer.rear.RearColorMode
@@ -181,11 +195,20 @@ class RearSettingsActivity : ComponentActivity() {
     }
 }
 
-private enum class SettingsPage { MAIN, AUTO_SEARCH_APPS }
+private enum class SettingsPage { OOBE, MAIN, AUTO_SEARCH_APPS }
+
+private enum class SettingsCategory(val title: String, val summary: String) {
+    APPEARANCE("外观与布局", "界面主题、颜色模式、位置宽高与电量显示"),
+    LYRICS("歌词", "歌词字号、行距、主题、时机与模糊"),
+    PLAYBACK("播放与交互", "音量控件与左右滑动切歌"),
+    PERFORMANCE("息屏与性能", "息屏显示、帧率限制与帧率信息"),
+    SEARCH("歌词搜索与缓存", "自动搜索范围、歌词来源、缓存与重新搜索"),
+    SYSTEM("系统与关于", "重启背屏服务、备份重置、更新与项目信息"),
+}
 
 private val PreferencePadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
 private val FrameRateCapOptions = listOf(0, 30, 45, 60, 90, 120)
-private const val MODULE_VERSION = "0.1.3"
+private const val MODULE_VERSION = "0.1.4"
 private const val LYRIC_OFFSET_STEP_MS = 50
 
 // The same saturated badge palette as AliveSmusic's main settings page.
@@ -219,10 +242,17 @@ private fun RearSettingsScreen() {
         RearColorMode.LIGHT -> false
         RearColorMode.SYSTEM -> isSystemInDarkTheme()
     }
-    var page by remember { mutableStateOf(SettingsPage.MAIN) }
+    val oobePrefs = remember { context.getSharedPreferences("rear_oobe", Context.MODE_PRIVATE) }
+    var oobeCompleted by remember { mutableStateOf(oobePrefs.getBoolean("completed", false)) }
+    var page by remember { mutableStateOf(if (oobeCompleted) SettingsPage.MAIN else SettingsPage.OOBE) }
+    fun completeOobe() {
+        oobePrefs.edit().putBoolean("completed", true).apply()
+        oobeCompleted = true
+        page = SettingsPage.MAIN
+    }
 
-    BackHandler(enabled = page == SettingsPage.AUTO_SEARCH_APPS) {
-        notifySettingsChanged(context)
+    BackHandler(enabled = page != SettingsPage.MAIN) {
+        if (page == SettingsPage.AUTO_SEARCH_APPS) notifySettingsChanged(context)
         page = SettingsPage.MAIN
     }
 
@@ -240,6 +270,14 @@ private fun RearSettingsScreen() {
 
     MiuixTheme(colors = if (dark) darkColorScheme() else lightColorScheme()) {
         when (page) {
+            SettingsPage.OOBE -> OobePage(
+                context = context,
+                rearConfig = rearConfig,
+                dark = dark,
+                onFinish = { completeOobe() },
+                onSkip = { completeOobe() },
+            )
+
             SettingsPage.MAIN -> MainSettingsPage(
                 context = context,
                 rearSettings = rearSettings,
@@ -249,6 +287,7 @@ private fun RearSettingsScreen() {
                 dark = dark,
                 onBack = { (context as? Activity)?.finish() },
                 onOpenAutoSearchApps = { page = SettingsPage.AUTO_SEARCH_APPS },
+                onOpenOobe = { page = SettingsPage.OOBE },
             )
 
             SettingsPage.AUTO_SEARCH_APPS -> AutoSearchAppsPage(
@@ -265,6 +304,589 @@ private fun RearSettingsScreen() {
     }
 }
 
+private enum class OobeCheckStatus { LOADING, PASS, WARN, FAIL }
+
+private data class OobeCheckState(
+    val status: OobeCheckStatus,
+    val detail: String,
+)
+
+@Composable
+private fun OobePage(
+    context: Context,
+    rearConfig: RearScreenConfig,
+    dark: Boolean,
+    onFinish: () -> Unit,
+    onSkip: () -> Unit,
+) {
+    val background = settingsBackground(dark)
+    var step by remember { mutableIntStateOf(0) }
+    var previousStep by remember { mutableStateOf<Int?>(null) }
+    var slideDirection by remember { mutableIntStateOf(1) }
+    var stepProgressValue by remember { mutableFloatStateOf(1f) }
+    val totalSteps = 4
+    fun goToStep(target: Int) {
+        if (target == step) return
+        slideDirection = if (target > step) 1 else -1
+        stepProgressValue = 0f
+        previousStep = step
+        step = target
+    }
+    LaunchedEffect(step) {
+        if (previousStep != null) {
+            animate(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = tween(380, easing = FastOutSlowInEasing),
+            ) { value, _ ->
+                stepProgressValue = value
+            }
+            previousStep = null
+            stepProgressValue = 1f
+        }
+    }
+    val statusStore = remember(context) { RearHostStatusStore(context) }
+    var hostStatus by remember { mutableStateOf(statusStore.snapshot()) }
+    DisposableEffect(statusStore) {
+        val dispose = statusStore.observe { hostStatus = statusStore.snapshot() }
+        hostStatus = statusStore.snapshot()
+        onDispose { dispose() }
+    }
+    var checkTick by remember { mutableIntStateOf(0) }
+    val appListCheck by produceState(
+        initialValue = OobeCheckState(OobeCheckStatus.LOADING, "正在检测应用列表…"),
+        context,
+        checkTick,
+    ) {
+        val count = withContext(Dispatchers.IO) {
+            runCatching { loadApps(context).size }.getOrNull()
+        }
+        value = when {
+            count == null ->
+                OobeCheckState(OobeCheckStatus.FAIL, "无法读取应用列表，自动搜索白名单将不可用")
+            count > 0 ->
+                OobeCheckState(OobeCheckStatus.PASS, "应用列表可用（已读取 $count 个应用）")
+            else ->
+                OobeCheckState(OobeCheckStatus.WARN, "没有读取到可列出的应用")
+        }
+    }
+    val rootCheck by produceState(
+        initialValue = OobeCheckState(OobeCheckStatus.LOADING, "正在检测 Root 权限…"),
+        context,
+        checkTick,
+    ) {
+        value = if (checkRootAccess()) {
+            OobeCheckState(OobeCheckStatus.PASS, "已授权（用于重启系统背屏服务）")
+        } else {
+            OobeCheckState(OobeCheckStatus.WARN, "未授权；不影响背屏显示，只影响一键重启背屏服务")
+        }
+    }
+    val hostCurrent = hostStatus.loaded && hostStatus.hostVersion == MODULE_VERSION
+    val hostCheck = when {
+        hostCurrent ->
+            OobeCheckState(OobeCheckStatus.PASS, "已注入背屏服务 v${hostStatus.hostVersion}")
+        hostStatus.loaded ->
+            OobeCheckState(
+                OobeCheckStatus.WARN,
+                "背屏服务仍运行旧版本 ${hostStatus.hostVersion.ifBlank { "?" }}，请重启背屏服务",
+            )
+        else ->
+            OobeCheckState(OobeCheckStatus.FAIL, "未检测到 hook 加载")
+    }
+    var restarting by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val onRecheck: () -> Unit = {
+        hostStatus = statusStore.snapshot()
+        checkTick++
+    }
+    val onRestart: () -> Unit = {
+        restarting = true
+        scope.launch {
+            val ok = restartBackScreenWithRoot()
+            restarting = false
+            Toast.makeText(
+                context,
+                if (ok) "已重启背屏服务" else "Root 重启失败，请手动重启背屏服务或手机",
+                Toast.LENGTH_SHORT,
+            ).show()
+            hostStatus = statusStore.snapshot()
+        }
+        Unit
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(background),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "AliveSrear",
+                    style = MiuixTheme.textStyles.title3,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MiuixTheme.colorScheme.onBackground,
+                )
+                Spacer(Modifier.weight(1f))
+                if (step < totalSteps - 1) {
+                    Text(
+                        text = "跳过",
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable(onClick = onSkip)
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center,
+            ) {
+                previousStep?.let { oldStep ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer {
+                                val p = stepProgressValue
+                                alpha = (1f - p).coerceIn(0f, 1f)
+                                translationX = -slideDirection * size.width * 0.18f * p
+                                val blurPx = 10.dp.toPx() * p
+                                renderEffect = if (blurPx > 0.1f) {
+                                    BlurEffect(blurPx, blurPx, TileMode.Decal)
+                                } else {
+                                    null
+                                }
+                            },
+                    ) {
+                        OobeStepContent(
+                            step = oldStep,
+                            hostCheck = hostCheck,
+                            appListCheck = appListCheck,
+                            rootCheck = rootCheck,
+                            rootGranted = rootCheck.status == OobeCheckStatus.PASS,
+                            hostCurrent = hostCurrent,
+                            restarting = restarting,
+                            rearConfig = rearConfig,
+                            onRecheck = onRecheck,
+                            onRestart = onRestart,
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer {
+                            val p = stepProgressValue
+                            val animating = previousStep != null
+                            alpha = if (animating) p.coerceIn(0f, 1f) else 1f
+                            translationX = if (animating) {
+                                slideDirection * size.width * 0.18f * (1f - p)
+                            } else {
+                                0f
+                            }
+                            val blurPx = if (animating) 10.dp.toPx() * (1f - p) else 0f
+                            renderEffect = if (blurPx > 0.1f) {
+                                BlurEffect(blurPx, blurPx, TileMode.Decal)
+                            } else {
+                                null
+                            }
+                        },
+                ) {
+                    OobeStepContent(
+                        step = step,
+                        hostCheck = hostCheck,
+                        appListCheck = appListCheck,
+                        rootCheck = rootCheck,
+                        rootGranted = rootCheck.status == OobeCheckStatus.PASS,
+                        hostCurrent = hostCurrent,
+                        restarting = restarting,
+                        rearConfig = rearConfig,
+                        onRecheck = onRecheck,
+                        onRestart = onRestart,
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 12.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                repeat(totalSteps) { index ->
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = 4.dp)
+                            .size(if (index == step) 8.dp else 6.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(
+                                if (index == step) {
+                                    MiuixTheme.colorScheme.primary
+                                } else {
+                                    MiuixTheme.colorScheme.onBackground.copy(alpha = 0.22f)
+                                },
+                            ),
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (step > 0) {
+                    Button(
+                        onClick = { goToStep(step - 1) },
+                        modifier = Modifier.weight(1f),
+                        cornerRadius = 16.dp,
+                    ) {
+                        Text("上一步")
+                    }
+                }
+                Button(
+                    onClick = {
+                        if (step == totalSteps - 1) onFinish() else goToStep(step + 1)
+                    },
+                    modifier = Modifier.weight(1f),
+                    cornerRadius = 16.dp,
+                    colors = ButtonDefaults.buttonColorsPrimary(),
+                ) {
+                    Text(if (step == totalSteps - 1) "进入设置" else "下一步")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OobeStepContent(
+    step: Int,
+    hostCheck: OobeCheckState,
+    appListCheck: OobeCheckState,
+    rootCheck: OobeCheckState,
+    rootGranted: Boolean,
+    hostCurrent: Boolean,
+    restarting: Boolean,
+    rearConfig: RearScreenConfig,
+    onRecheck: () -> Unit,
+    onRestart: () -> Unit,
+) {
+    when (step) {
+        0 -> OobeWelcomeStep()
+        1 -> OobeCheckStep(
+            hostCheck = hostCheck,
+            appListCheck = appListCheck,
+            rootCheck = rootCheck,
+            rootGranted = rootGranted,
+            hostCurrent = hostCurrent,
+            restarting = restarting,
+            onRecheck = onRecheck,
+            onRestart = onRestart,
+        )
+        2 -> OobePreviewStep(rearConfig)
+        else -> OobeDoneStep(hostCheck)
+    }
+}
+
+@Composable
+private fun OobeWelcomeStep() {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Image(
+            painter = painterResource(R.drawable.alives_rear_logo),
+            contentDescription = "AliveSrear",
+            modifier = Modifier
+                .size(84.dp)
+                .clip(RoundedCornerShape(22.dp)),
+        )
+        Text(
+            text = "欢迎使用 AliveSrear",
+            style = MiuixTheme.textStyles.title3,
+            fontWeight = FontWeight.SemiBold,
+            color = MiuixTheme.colorScheme.onBackground,
+        )
+        Text(
+            text = "把好看的背屏界面，带到系统音乐页。",
+            style = MiuixTheme.textStyles.body1,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        )
+        SettingsCard {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = "开始之前会检查",
+                    style = MiuixTheme.textStyles.body2,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MiuixTheme.colorScheme.onBackground,
+                )
+                Text(
+                    text = "· LSPosed 是否已把 AliveSrear 注入背屏服务\n" +
+                        "· 应用列表查询是否正常\n" +
+                        "· Root 权限（可选，仅用于重启背屏服务）",
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OobeCheckRow(
+    title: String,
+    summary: String,
+    state: OobeCheckState,
+    icon: ImageVector,
+    accent: Color,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SettingsIconBadge(icon, accent)
+        Spacer(Modifier.width(4.dp))
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                style = MiuixTheme.textStyles.body1,
+                color = MiuixTheme.colorScheme.onBackground,
+            )
+            Text(
+                text = summary,
+                style = MiuixTheme.textStyles.footnote1,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+            Text(
+                text = state.detail,
+                style = MiuixTheme.textStyles.footnote1,
+                color = when (state.status) {
+                    OobeCheckStatus.PASS -> BadgeGreen
+                    OobeCheckStatus.WARN -> BadgeOrange
+                    OobeCheckStatus.FAIL -> BadgeRed
+                    OobeCheckStatus.LOADING -> MiuixTheme.colorScheme.onSurfaceVariantSummary
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun OobeCheckStep(
+    hostCheck: OobeCheckState,
+    appListCheck: OobeCheckState,
+    rootCheck: OobeCheckState,
+    rootGranted: Boolean,
+    hostCurrent: Boolean,
+    restarting: Boolean,
+    onRecheck: () -> Unit,
+    onRestart: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = "环境检查",
+            style = MiuixTheme.textStyles.title3,
+            fontWeight = FontWeight.SemiBold,
+            color = MiuixTheme.colorScheme.onBackground,
+        )
+        SettingsCard {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                OobeCheckRow(
+                    title = "LSPosed 注入",
+                    summary = "AliveSrear 是否运行在背屏服务进程",
+                    state = hostCheck,
+                    icon = MiuixIcons.Symbol.Show.toImageVector(),
+                    accent = BadgeBlue,
+                )
+                OobeCheckRow(
+                    title = "应用列表",
+                    summary = "用于「歌词自动搜索」的应用白名单",
+                    state = appListCheck,
+                    icon = MiuixIcons.Symbol.AppSettings.toImageVector(),
+                    accent = BadgeGreen,
+                )
+                OobeCheckRow(
+                    title = "Root 权限（可选）",
+                    summary = "仅「重启背屏服务」需要",
+                    state = rootCheck,
+                    icon = MiuixIcons.Symbol.Reset.toImageVector(),
+                    accent = BadgeOrange,
+                )
+            }
+        }
+        if (!hostCurrent) {
+            Text(
+                text = "请在 LSPosed 中启用 AliveSrear，作用域只勾选 com.xiaomi.subscreencenter，" +
+                    "然后重启背屏服务或手机后重试。",
+                style = MiuixTheme.textStyles.footnote1,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 8.dp),
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(
+                onClick = onRecheck,
+                cornerRadius = 16.dp,
+            ) {
+                Text("重新检测")
+            }
+            if (!hostCurrent && rootGranted) {
+                Button(
+                    onClick = onRestart,
+                    enabled = !restarting,
+                    cornerRadius = 16.dp,
+                    colors = ButtonDefaults.buttonColorsPrimary(),
+                ) {
+                    Text(if (restarting) "正在重启…" else "重启背屏服务")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OobePreviewStep(rearConfig: RearScreenConfig) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = "背屏预览",
+            style = MiuixTheme.textStyles.title3,
+            fontWeight = FontWeight.SemiBold,
+            color = MiuixTheme.colorScheme.onBackground,
+        )
+        Text(
+            text = "点击专辑图，即可在控制界面和歌词界面之间切换",
+            style = MiuixTheme.textStyles.body2,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            textAlign = TextAlign.Center,
+        )
+        SettingsCard {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp)
+                    .clip(RoundedCornerShape(20.dp)),
+            ) {
+                RearUiPreview(
+                    config = rearConfig,
+                    mode = RearUiPreviewMode.CONTROL,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+        Text(
+            text = "关闭设置页的「在预览中编辑界面」开关后，预览里的播放、进度、音量等控件也可以直接操作。",
+            style = MiuixTheme.textStyles.footnote1,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 8.dp),
+        )
+    }
+}
+
+@Composable
+private fun OobeDoneStep(hostCheck: OobeCheckState) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = "一切准备就绪",
+            style = MiuixTheme.textStyles.title3,
+            fontWeight = FontWeight.SemiBold,
+            color = MiuixTheme.colorScheme.onBackground,
+        )
+        Text(
+            text = hostCheck.detail,
+            style = MiuixTheme.textStyles.body2,
+            color = when (hostCheck.status) {
+                OobeCheckStatus.PASS -> BadgeGreen
+                OobeCheckStatus.WARN -> BadgeOrange
+                OobeCheckStatus.FAIL -> BadgeRed
+                OobeCheckStatus.LOADING -> MiuixTheme.colorScheme.onSurfaceVariantSummary
+            },
+            textAlign = TextAlign.Center,
+        )
+        if (hostCheck.status != OobeCheckStatus.PASS) {
+            Text(
+                text = "当前 LSPosed 注入还未就绪，你仍可以先进入设置；设置页顶部也会继续显示模块加载状态。",
+                style = MiuixTheme.textStyles.footnote1,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                textAlign = TextAlign.Center,
+            )
+        }
+        SettingsCard {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = "如果背屏音乐页没有显示 AliveSrear",
+                    style = MiuixTheme.textStyles.body2,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MiuixTheme.colorScheme.onBackground,
+                )
+                Text(
+                    text = "请确认系统背屏设置中的「音乐服务」已开启。如果你正在使用 QQ 音乐、网易云音乐等主流播放器之外的播放器，" +
+                        "则需要使用支持修改白名单的模块，把自己的播放器加入白名单。",
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
+        }
+    }
+}
+
+private suspend fun checkRootAccess(): Boolean = withContext(Dispatchers.IO) {
+    runCatching {
+        val process = ProcessBuilder("su", "-c", "id").redirectErrorStream(true).start()
+        val finished = process.waitFor(3, TimeUnit.SECONDS)
+        if (!finished) {
+            process.destroy()
+            return@runCatching false
+        }
+        val output = process.inputStream.bufferedReader().use { it.readText() }
+        process.exitValue() == 0 && output.contains("uid=0")
+    }.getOrDefault(false)
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MainSettingsPage(
@@ -276,6 +898,7 @@ private fun MainSettingsPage(
     dark: Boolean,
     onBack: () -> Unit,
     onOpenAutoSearchApps: () -> Unit,
+    onOpenOobe: () -> Unit,
 ) {
     fun persistRear(transform: (RearScreenConfig) -> RearScreenConfig) {
         rearSettings.update(transform)
@@ -388,6 +1011,59 @@ private fun MainSettingsPage(
     }.ifEmpty { listOf("不显示") }.joinToString("、")
 
     var query by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf<SettingsCategory?>(null) }
+    val previewTopYRef = remember { floatArrayOf(0f) }
+    var previewAnimFromY by remember { mutableStateOf<Float?>(null) }
+    var previewAnimNonce by remember { mutableIntStateOf(0) }
+    var previewTranslationY by remember { mutableFloatStateOf(0f) }
+    var pageTransitionDirection by remember { mutableIntStateOf(1) }
+    var pageTransitionNonce by remember { mutableIntStateOf(0) }
+    var pageProgress by remember { mutableFloatStateOf(1f) }
+    var listWidthPx by remember { mutableIntStateOf(0) }
+    LaunchedEffect(pageTransitionNonce) {
+        if (pageTransitionNonce > 0) {
+            animate(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = tween(340, easing = FastOutSlowInEasing),
+            ) { value, _ ->
+                pageProgress = value
+            }
+            pageProgress = 1f
+        }
+    }
+    LaunchedEffect(previewAnimNonce) {
+        if (previewAnimNonce > 0) {
+            val start = previewTranslationY
+            animate(
+                initialValue = start,
+                targetValue = 0f,
+                animationSpec = tween(360, easing = FastOutSlowInEasing),
+            ) { value, _ ->
+                previewTranslationY = value
+            }
+            previewTranslationY = 0f
+        }
+    }
+    val listState = rememberLazyListState()
+    val savedScrollPositions = remember { mutableMapOf<SettingsCategory?, Pair<Int, Int>>() }
+    fun changeCategory(next: SettingsCategory?) {
+        savedScrollPositions[category] =
+            listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+        pageTransitionDirection = if (next == null) -1 else 1
+        pageProgress = 0f
+        pageTransitionNonce++
+        val oldHasPreview = category != SettingsCategory.SYSTEM
+        val newHasPreview = next != SettingsCategory.SYSTEM
+        previewAnimFromY = if (
+            oldHasPreview && newHasPreview && previewTopYRef[0] > 0f
+        ) {
+            previewTopYRef[0]
+        } else {
+            null
+        }
+        category = next
+    }
     var lyricOffsetDraft by remember { mutableStateOf(rearConfig.lyricOffsetMs.toFloat()) }
     LaunchedEffect(rearConfig.lyricOffsetMs) {
         lyricOffsetDraft = rearConfig.lyricOffsetMs.toFloat()
@@ -395,7 +1071,23 @@ private fun MainSettingsPage(
     val background = settingsBackground(dark)
     val scrollBehavior = MiuixScrollBehavior()
     val view = LocalView.current
-    val listState = rememberLazyListState()
+    BackHandler(enabled = category != null) {
+        changeCategory(null)
+    }
+    LaunchedEffect(category) {
+        val saved = savedScrollPositions[category]
+        if (saved != null) {
+            listState.scrollToItem(saved.first, saved.second)
+            scrollBehavior.state.heightOffset = if (saved.first > 0) {
+                scrollBehavior.state.heightOffsetLimit
+            } else {
+                0f
+            }
+        } else {
+            listState.scrollToItem(0)
+            scrollBehavior.state.heightOffset = 0f
+        }
+    }
     var previewHeaderHeightPx by remember { mutableStateOf(0) }
     val density = LocalDensity.current
     val statusBarHeightPx = WindowInsets.statusBars.getTop(density)
@@ -419,6 +1111,19 @@ private fun MainSettingsPage(
     val overscrollEffect = rememberOverscrollEffect()
     val listOverscrollEffect = remember(overscrollEffect) {
         overscrollEffect?.withoutVisualEffect()
+    }
+    fun LazyListScope.pageItem(key: String, content: @Composable () -> Unit) {
+        item(key = key) {
+            Box(
+                modifier = Modifier.graphicsLayer {
+                    val p = pageProgress
+                    alpha = p.coerceIn(0f, 1f)
+                    translationX = pageTransitionDirection * listWidthPx * 0.14f * (1f - p)
+                },
+            ) {
+                content()
+            }
+        }
     }
 
     val showPreview = matchesSettingsQuery(
@@ -454,6 +1159,24 @@ private fun MainSettingsPage(
     )
     val anySectionVisible = showPreview || showAppearance || showLyrics || showPlayback ||
         showPerformance || showAutoSearch || showService || showAbout || showBackup
+    val searching = query.isNotBlank()
+    val previewVisible = when {
+        searching -> showPreview
+        category == null -> true
+        category == SettingsCategory.SYSTEM -> false
+        else -> true
+    }
+    val previewBoundaryVisible = if (searching) showPreview else category == SettingsCategory.APPEARANCE
+    val appearanceVisible = if (searching) showAppearance else category == SettingsCategory.APPEARANCE
+    val lyricsVisible = if (searching) showLyrics else category == SettingsCategory.LYRICS
+    val playbackVisible = if (searching) showPlayback else category == SettingsCategory.PLAYBACK
+    val performanceVisible = if (searching) showPerformance else category == SettingsCategory.PERFORMANCE
+    val autoSearchVisible = if (searching) showAutoSearch else category == SettingsCategory.SEARCH
+    val serviceVisible = if (searching) showService else category == SettingsCategory.SYSTEM
+    val aboutVisible = if (searching) showAbout else category == SettingsCategory.SYSTEM
+    val backupVisible = if (searching) showBackup else category == SettingsCategory.SYSTEM
+    val pageTitle = category?.title ?: "AliveSrear"
+    val previewTitle = category?.let { "背屏预览 · ${it.title}" } ?: "背屏预览"
     val updateIsNewer = updateInfo?.let {
         RearUpdateChecker.isNewer(it.version, MODULE_VERSION)
     } == true
@@ -471,8 +1194,8 @@ private fun MainSettingsPage(
         topBar = {
             if (!previewPinned) {
                 TopAppBar(
-                    title = "AliveSrear",
-                    largeTitle = "AliveSrear",
+                    title = pageTitle,
+                    largeTitle = pageTitle,
                     color = background,
                     scrollBehavior = scrollBehavior,
                     modifier = Modifier
@@ -505,6 +1228,7 @@ private fun MainSettingsPage(
                 overscrollEffect = listOverscrollEffect,
                 modifier = Modifier
                     .fillMaxSize()
+                    .onSizeChanged { listWidthPx = it.width }
                     .layerBackdrop(previewBackdrop)
                     .nestedScroll(scrollBehavior.nestedScrollConnection),
                 contentPadding = PaddingValues(
@@ -519,37 +1243,55 @@ private fun MainSettingsPage(
                 ),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-            item(key = "settings_search") {
-                SettingsSearchField(query = query, onQueryChange = { query = it })
-            }
+            if (category == null) {
+                pageItem(key = "settings_search") {
+                    SettingsSearchField(query = query, onQueryChange = { query = it })
+                }
 
-            item(key = "host_status") {
-                HostStatusCard(hostStatus)
-            }
+                pageItem(key = "host_status") {
+                    HostStatusCard(hostStatus)
+                }
 
-            if (updateIsNewer && updateInfo != null) {
-                item(key = "update_banner") {
-                    SettingsCard {
-                        SettingsArrowPreference(
-                            title = "发现新版本 ${updateInfo!!.tagName}",
-                            summary = "当前 v$MODULE_VERSION，点按查看 GitHub Release",
-                            icon = MiuixIcons.Symbol.Update.toImageVector(),
-                            accent = BadgeGreen,
-                        ) { openExternalUrl(context, updateInfo!!.releaseUrl) }
+                if (updateIsNewer && updateInfo != null) {
+                    pageItem(key = "update_banner") {
+                        SettingsCard {
+                            SettingsArrowPreference(
+                                title = "发现新版本 ${updateInfo!!.tagName}",
+                                summary = "当前 v$MODULE_VERSION，点按查看 GitHub Release",
+                                icon = MiuixIcons.Symbol.Update.toImageVector(),
+                                accent = BadgeGreen,
+                            ) { openExternalUrl(context, updateInfo!!.releaseUrl) }
+                        }
                     }
                 }
             }
 
-            if (showPreview) {
+            if (previewVisible) {
                 stickyHeader(key = "preview") {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(background)
-                            .onSizeChanged { previewHeaderHeightPx = it.height },
+                            .onSizeChanged { previewHeaderHeightPx = it.height }
+                            .onGloballyPositioned { coordinates ->
+                                val y = coordinates.positionInRoot().y
+                                if (y != previewTopYRef[0]) {
+                                    previewTopYRef[0] = y
+                                    val from = previewAnimFromY
+                                    if (from != null) {
+                                        previewAnimFromY = null
+                                        previewTranslationY = from - y
+                                        previewAnimNonce++
+                                    }
+                                }
+                            }
+                            .zIndex(2f)
+                            .graphicsLayer {
+                                translationY = previewTranslationY
+                            },
                     ) {
                         SettingsSection(
-                            title = "背屏预览",
+                            title = previewTitle,
                         ) {
                             RearPreviewPanel(
                                 config = rearConfig,
@@ -565,12 +1307,24 @@ private fun MainSettingsPage(
                                 },
                                 showPreviewSurface = true,
                                 showBoundaryControls = false,
+                                editBoundary = moduleConfig.previewEditBoundary,
                             )
                         }
                     }
                 }
-                item(key = "preview_boundary") {
+            }
+            if (previewBoundaryVisible) {
+                pageItem(key = "preview_boundary") {
                     SettingsSection("界面位置与宽高") {
+                        SettingsSwitchPreference(
+                            title = "在预览中编辑界面",
+                            summary = "开启后显示边界框并可拖动调整位置和大小；关闭后预览可像背屏一样点击操作控件",
+                            checked = moduleConfig.previewEditBoundary,
+                            icon = MiuixIcons.Symbol.Location.toImageVector(),
+                            accent = BadgeBlue,
+                        ) { checked ->
+                            persistModule { it.copy(previewEditBoundary = checked) }
+                        }
                         RearPreviewPanel(
                             config = rearConfig,
                             onTransformChange = { offsetX, offsetY, scaleX, scaleY ->
@@ -586,12 +1340,103 @@ private fun MainSettingsPage(
                             showPreviewSurface = false,
                             showBoundaryControls = true,
                         )
+                        SettingsSwitchPreference(
+                            title = "显示电量",
+                            summary = "在背屏上显示电量百分比，位置可独立调整",
+                            checked = rearConfig.showBattery,
+                            icon = ImageVector.vectorResource(R.drawable.ic_rear_speed),
+                            accent = BadgeGreen,
+                        ) { checked ->
+                            persistRear { it.copy(showBattery = checked) }
+                        }
+                        if (rearConfig.showBattery) {
+                            ZeroTickSliderPreference(
+                                value = rearConfig.batteryOffsetX * 100f,
+                                onValueChange = { raw ->
+                                    val next = (raw.roundToInt() / 100f)
+                                        .coerceIn(-REAR_BATTERY_OFFSET_LIMIT, REAR_BATTERY_OFFSET_LIMIT)
+                                    if (next != rearConfig.batteryOffsetX) {
+                                        persistRear { it.copy(batteryOffsetX = next) }
+                                    }
+                                },
+                                onValueChangeFinished = {},
+                                title = "电量水平位置",
+                                summary = "正值向右、负值向左（±50% 屏宽）",
+                                valueText = uiOffsetPercentLabel(rearConfig.batteryOffsetX),
+                                valueRange = (-REAR_BATTERY_OFFSET_LIMIT * 100f)..(REAR_BATTERY_OFFSET_LIMIT * 100f),
+                                startAction = {
+                                    SettingsIconBadge(
+                                        ImageVector.vectorResource(R.drawable.ic_rear_swap_horiz),
+                                        BadgeGreen,
+                                    )
+                                },
+                                insideMargin = PreferencePadding,
+                            )
+                            ZeroTickSliderPreference(
+                                value = rearConfig.batteryOffsetY * 100f,
+                                onValueChange = { raw ->
+                                    val next = (raw.roundToInt() / 100f)
+                                        .coerceIn(-REAR_BATTERY_OFFSET_LIMIT, REAR_BATTERY_OFFSET_LIMIT)
+                                    if (next != rearConfig.batteryOffsetY) {
+                                        persistRear { it.copy(batteryOffsetY = next) }
+                                    }
+                                },
+                                onValueChangeFinished = {},
+                                title = "电量垂直位置",
+                                summary = "正值向下、负值向上（±50% 屏高）",
+                                valueText = uiOffsetPercentLabel(rearConfig.batteryOffsetY),
+                                valueRange = (-REAR_BATTERY_OFFSET_LIMIT * 100f)..(REAR_BATTERY_OFFSET_LIMIT * 100f),
+                                startAction = {
+                                    SettingsIconBadge(
+                                        ImageVector.vectorResource(R.drawable.ic_rear_line_spacing),
+                                        BadgePurple,
+                                    )
+                                },
+                                insideMargin = PreferencePadding,
+                            )
+                        }
+                    }
+                }
+            }
+            if (category == null && !searching) {
+                pageItem(key = "settings_categories") {
+                    SettingsSection("设置分类") {
+                        SettingsCard {
+                            SettingsCategory.entries.forEach { itemCategory ->
+                                SettingsArrowPreference(
+                                    title = itemCategory.title,
+                                    summary = itemCategory.summary,
+                                    icon = when (itemCategory) {
+                                        SettingsCategory.APPEARANCE ->
+                                            MiuixIcons.Symbol.Theme.toImageVector()
+                                        SettingsCategory.LYRICS ->
+                                            MiuixIcons.Symbol.Music1.toImageVector()
+                                        SettingsCategory.PLAYBACK ->
+                                            MiuixIcons.Symbol.VolumeUp.toImageVector()
+                                        SettingsCategory.PERFORMANCE ->
+                                            MiuixIcons.Symbol.Sleep.toImageVector()
+                                        SettingsCategory.SEARCH ->
+                                            MiuixIcons.Symbol.Search.toImageVector()
+                                        SettingsCategory.SYSTEM ->
+                                            MiuixIcons.Symbol.AppSettings.toImageVector()
+                                    },
+                                    accent = when (itemCategory) {
+                                        SettingsCategory.APPEARANCE -> BadgePurple
+                                        SettingsCategory.LYRICS -> BadgeBlue
+                                        SettingsCategory.PLAYBACK -> BadgeRed
+                                        SettingsCategory.PERFORMANCE -> BadgeIndigo
+                                        SettingsCategory.SEARCH -> BadgeGreen
+                                        SettingsCategory.SYSTEM -> BadgeGray
+                                    },
+                                ) { changeCategory(itemCategory) }
+                            }
+                        }
                     }
                 }
             }
 
-            if (showAppearance) {
-                item(key = "appearance") {
+            if (appearanceVisible) {
+                pageItem(key = "appearance") {
                     SettingsSection("外观") {
                         OptionDropdownPreference(
                             title = "界面主题",
@@ -621,8 +1466,8 @@ private fun MainSettingsPage(
                 }
             }
 
-            if (showLyrics) {
-                item(key = "lyrics") {
+            if (lyricsVisible) {
+                pageItem(key = "lyrics") {
                     SettingsSection("歌词") {
                         OptionDropdownPreference(
                             title = "歌词大小",
@@ -781,8 +1626,8 @@ private fun MainSettingsPage(
                 }
             }
 
-            if (showPlayback) {
-                item(key = "playback") {
+            if (playbackVisible) {
+                pageItem(key = "playback") {
                     SettingsSection("播放与交互") {
                         SettingsSwitchPreference(
                             title = "显示音量控件",
@@ -792,6 +1637,7 @@ private fun MainSettingsPage(
                         ) { checked -> persistRear { it.copy(showVolume = checked) } }
                         SettingsSwitchPreference(
                             title = "左右滑动切歌",
+                            summary = "切上一首建议先往右轻划一点再往左，避免误触发系统的打开相机手势",
                             checked = rearConfig.swipeTracks,
                             icon = ImageVector.vectorResource(R.drawable.ic_rear_swap_horiz),
                             accent = BadgeGreen,
@@ -800,8 +1646,8 @@ private fun MainSettingsPage(
                 }
             }
 
-            if (showPerformance) {
-                item(key = "performance") {
+            if (performanceVisible) {
+                pageItem(key = "performance") {
                     SettingsSection("息屏与性能") {
                         SettingsSwitchPreference(
                             title = "简化息屏显示",
@@ -837,8 +1683,8 @@ private fun MainSettingsPage(
                 }
             }
 
-            if (showAutoSearch) {
-                item(key = "auto_search") {
+            if (autoSearchVisible) {
+                pageItem(key = "auto_search") {
                     SettingsSection("歌词自动搜索") {
                         SettingsSwitchPreference(
                             title = "仅对所选应用自动搜索",
@@ -895,8 +1741,8 @@ private fun MainSettingsPage(
                 }
             }
 
-            if (showService) {
-                item(key = "service") {
+            if (serviceVisible) {
+                pageItem(key = "service") {
                     SettingsSection("背屏服务") {
                         SettingsArrowPreference(
                             title = "重启背屏应用",
@@ -908,9 +1754,16 @@ private fun MainSettingsPage(
                 }
             }
 
-            if (showAbout) {
-                item(key = "about") {
+            if (aboutVisible) {
+                pageItem(key = "about") {
                     SettingsSection("关于与更新") {
+                        SettingsArrowPreference(
+                            title = "初始引导",
+                            summary = "重新查看环境检查和背屏预览使用提示",
+                            icon = MiuixIcons.Symbol.Show.toImageVector(),
+                            accent = BadgeBlue,
+                            onClick = onOpenOobe,
+                        )
                         SettingsArrowPreference(
                             title = "检查更新",
                             summary = updateSummary,
@@ -945,8 +1798,8 @@ private fun MainSettingsPage(
                 }
             }
 
-            if (showBackup) {
-                item(key = "backup") {
+            if (backupVisible) {
+                pageItem(key = "backup") {
                     SettingsSection("备份与重置") {
                         SettingsArrowPreference(
                             title = "导出设置",
@@ -970,8 +1823,8 @@ private fun MainSettingsPage(
                 }
             }
 
-            if (!anySectionVisible) {
-                item(key = "search_empty") {
+            if (category == null && searching && !anySectionVisible) {
+                pageItem(key = "search_empty") {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         cornerRadius = 26.dp,
@@ -1008,7 +1861,8 @@ private fun MainSettingsPage(
                 }
             }
 
-            item(key = "brand_footer") {
+            if (category == null || category == SettingsCategory.SYSTEM) {
+            pageItem(key = "brand_footer") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1044,8 +1898,9 @@ private fun MainSettingsPage(
                     }
                 }
             }
+            }
         }
-        if (showPreview) {
+        if (previewVisible) {
             if (previewPinned && previewHeaderHeightPx > 0) {
                 // Frosted band right below the pinned preview card: the page background
                 // extends downwards and fades into the content scrolling underneath.
@@ -1054,9 +1909,12 @@ private fun MainSettingsPage(
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
-                        .offset(
-                            y = with(density) { previewHeaderHeightPx.toDp() },
-                        )
+                        .offset {
+                            IntOffset(
+                                x = 0,
+                                y = previewHeaderHeightPx + previewTranslationY.roundToInt(),
+                            )
+                        }
                         .height(PreviewGlassBandHeight)
                         .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                         .drawWithContent {
@@ -1384,6 +2242,7 @@ private fun RearPreviewPanel(
     onTransformChange: (Float, Float, Float, Float) -> Unit,
     showPreviewSurface: Boolean = true,
     showBoundaryControls: Boolean = true,
+    editBoundary: Boolean = true,
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -1452,6 +2311,7 @@ private fun RearPreviewPanel(
                     config = config,
                     mode = mode,
                     modifier = Modifier.fillMaxWidth(),
+                    onModeChange = { mode = it },
                 )
             } else {
                 // Leaving the Activity stops the preview's sample playback and all its animation
@@ -1463,7 +2323,7 @@ private fun RearPreviewPanel(
                         .background(Color.Black),
                 )
             }
-            if (frame != null) {
+            if (frame != null && editBoundary) {
                 CropFrameOverlay(frame = frame, modifier = Modifier.matchParentSize())
                 // Crop-style editor: drag inside to move, drag an edge or corner handle to resize.
                 // It deliberately consumes touches so the sample player's buttons never act.

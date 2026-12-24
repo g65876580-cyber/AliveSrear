@@ -152,16 +152,17 @@ internal fun MaterialWavyProgressSlider(
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     down.consume()
+                    val startFraction = valueState
                     dragging = true
-                    dragFraction = (down.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    dragFraction = startFraction
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onChangeState(dragFraction)
                     var pressed = true
                     while (pressed) {
                         val event = awaitPointerEvent()
                         val pointer = event.changes.firstOrNull { it.id == down.id } ?: break
                         pointer.consume()
-                        dragFraction = (pointer.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        val delta = (pointer.position.x - down.position.x) / size.width.coerceAtLeast(1)
+                        dragFraction = (startFraction + delta).coerceIn(0f, 1f)
                         onChangeState(dragFraction)
                         pressed = pointer.pressed
                     }

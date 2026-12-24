@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.disabled
 internal fun Modifier.playerScrubGesture(
     enabled: Boolean,
     displayedValue: Float,
+    currentValue: () -> Float,
     label: String,
     onDragStateChange: (Boolean) -> Unit,
     onChange: (Float) -> Unit,
@@ -46,14 +47,15 @@ internal fun Modifier.playerScrubGesture(
     awaitEachGesture {
         val down = awaitFirstDown()
         down.consume()
+        val startValue = currentValue().coerceIn(0f, 1f)
         onDragStateChange(true)
-        onChange((down.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f))
         var pressed = true
         while (pressed) {
             val event = awaitPointerEvent()
             val pointer = event.changes.firstOrNull { it.id == down.id } ?: break
             pointer.consume()
-            onChange((pointer.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f))
+            val delta = (pointer.position.x - down.position.x) / size.width.coerceAtLeast(1)
+            onChange((startValue + delta).coerceIn(0f, 1f))
             pressed = pointer.pressed
         }
         onDragStateChange(false)

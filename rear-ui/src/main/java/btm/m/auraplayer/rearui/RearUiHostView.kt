@@ -22,6 +22,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.widget.FrameLayout
+import kotlinx.coroutines.delay
 import android.widget.TextView
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -355,7 +356,14 @@ class RearUiHostView(
                 requestedFrameRate = if (cap > 0) cap.toFloat() else Float.NaN
                 // Software frame limiter: the host main-thread Choreographer drops frames.
                 // This stays inside our UI process and does not change display refresh.
-                AppFrameRateCap.set(cap)
+                // Let the AOD transition animations finish at the current frame rate before
+                // applying the lower AOD cap; waking up restores the screen-on cap immediately.
+                if (physicalAod) {
+                    delay(AOD_FRAME_CAP_DELAY_MS)
+                    AppFrameRateCap.set(cap)
+                } else {
+                    AppFrameRateCap.set(cap)
+                }
             }
             RearUiContent(
                 model = model,
@@ -386,6 +394,7 @@ class RearUiHostView(
 
     private companion object {
         const val AOD_TAG = "[AliveSmusicRear]"
+        private const val AOD_FRAME_CAP_DELAY_MS = 1500L
         const val ACTION_SUB_SCREEN_ON = "miui.intent.action.SUB_SCREEN_ON"
         const val ACTION_SUB_SCREEN_OFF = "miui.intent.action.SUB_SCREEN_OFF"
         const val SETTING_REAR_SLEEP_TOKEN = "has_acquire_sleep_token"

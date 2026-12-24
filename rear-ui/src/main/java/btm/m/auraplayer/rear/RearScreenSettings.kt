@@ -26,6 +26,7 @@ const val REAR_LYRIC_BLUR_MAX = 2f
 const val REAR_UI_SCALE_MIN = 0.5f
 const val REAR_UI_SCALE_MAX = 4f
 const val REAR_UI_OFFSET_LIMIT = 0.75f
+const val REAR_BATTERY_OFFSET_LIMIT = 0.5f
 
 enum class RearLyricSpacing(val multiplier: Float) {
     COMPACT(0.60f),
@@ -76,6 +77,12 @@ data class RearScreenConfig(
     val uiOffsetX: Float = 0f,
     /** Foreground UI vertical offset as a fraction of screen height, clamped to ±0.75. */
     val uiOffsetY: Float = 0f,
+    /** Whether the battery percentage indicator is shown on the rear screen. */
+    val showBattery: Boolean = true,
+    /** Battery indicator horizontal offset as a fraction of screen width. */
+    val batteryOffsetX: Float = 0f,
+    /** Battery indicator vertical offset as a fraction of screen height. */
+    val batteryOffsetY: Float = 0f,
 )
 
 data class RearScreenResolvedAppearance(
@@ -153,6 +160,16 @@ object RearScreenCodec {
         .put("uiHeightScale", config.uiHeightScale.coerceIn(REAR_UI_SCALE_MIN, REAR_UI_SCALE_MAX))
         .put("uiOffsetX", config.uiOffsetX.coerceIn(-REAR_UI_OFFSET_LIMIT, REAR_UI_OFFSET_LIMIT))
         .put("uiOffsetY", config.uiOffsetY.coerceIn(-REAR_UI_OFFSET_LIMIT, REAR_UI_OFFSET_LIMIT))
+        .put("showBattery", config.showBattery)
+        .put("batteryOffsetVersion", 1)
+        .put(
+            "batteryOffsetX",
+            config.batteryOffsetX.coerceIn(-REAR_BATTERY_OFFSET_LIMIT, REAR_BATTERY_OFFSET_LIMIT),
+        )
+        .put(
+            "batteryOffsetY",
+            config.batteryOffsetY.coerceIn(-REAR_BATTERY_OFFSET_LIMIT, REAR_BATTERY_OFFSET_LIMIT),
+        )
         .toString()
 
     fun decode(raw: String?): RearScreenConfig {
@@ -172,6 +189,35 @@ object RearScreenCodec {
         val heightScale = floatValue("uiHeightScale", legacyHeight, REAR_UI_SCALE_MIN, REAR_UI_SCALE_MAX)
         val offsetX = floatValue("uiOffsetX", defaults.uiOffsetX, -REAR_UI_OFFSET_LIMIT, REAR_UI_OFFSET_LIMIT)
         val offsetY = floatValue("uiOffsetY", defaults.uiOffsetY, -REAR_UI_OFFSET_LIMIT, REAR_UI_OFFSET_LIMIT)
+        val batteryOffsetX = floatValue(
+            "batteryOffsetX",
+            defaults.batteryOffsetX,
+            -REAR_BATTERY_OFFSET_LIMIT,
+            REAR_BATTERY_OFFSET_LIMIT,
+        )
+        val batteryOffsetY = floatValue(
+            "batteryOffsetY",
+            defaults.batteryOffsetY,
+            -REAR_BATTERY_OFFSET_LIMIT,
+            REAR_BATTERY_OFFSET_LIMIT,
+        )
+        val batteryOffsetVersion = json.optInt("batteryOffsetVersion", 0)
+        val migratedBatteryOffsetX = if (batteryOffsetVersion < 1) {
+            (batteryOffsetX + 0.037f).coerceIn(
+                -REAR_BATTERY_OFFSET_LIMIT,
+                REAR_BATTERY_OFFSET_LIMIT,
+            )
+        } else {
+            batteryOffsetX
+        }
+        val migratedBatteryOffsetY = if (batteryOffsetVersion < 1) {
+            (batteryOffsetY - 0.045f).coerceIn(
+                -REAR_BATTERY_OFFSET_LIMIT,
+                REAR_BATTERY_OFFSET_LIMIT,
+            )
+        } else {
+            batteryOffsetY
+        }
         return RearScreenConfig(
             theme = json.optString("theme").let { name ->
                 PlayerTheme.entries.firstOrNull { it.name == name } ?: defaults.theme
@@ -221,6 +267,9 @@ object RearScreenCodec {
             uiHeightScale = heightScale,
             uiOffsetX = offsetX,
             uiOffsetY = offsetY,
+            showBattery = json.optBoolean("showBattery", defaults.showBattery),
+            batteryOffsetX = migratedBatteryOffsetX,
+            batteryOffsetY = migratedBatteryOffsetY,
         )
     }
 }

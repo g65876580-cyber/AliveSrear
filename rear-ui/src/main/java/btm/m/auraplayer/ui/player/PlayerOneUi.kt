@@ -158,7 +158,7 @@ internal fun OneUiPlayerProgressSlider(
 ) {
     val onChangeState by rememberUpdatedState(onChange)
     val onFinishedState by rememberUpdatedState(onFinished)
-    val valueState by rememberUpdatedState(value.coerceIn(0f, 1f))
+    val latestValue = rememberUpdatedState(value.coerceIn(0f, 1f))
     val haptics = LocalHapticFeedback.current
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
@@ -174,16 +174,18 @@ internal fun OneUiPlayerProgressSlider(
         label = "oneSliderThumb",
     )
 
-    val displayed = if (dragging) dragFraction else valueState
+    val displayed = if (dragging) dragFraction else latestValue.value
 
     Canvas(
         modifier = modifier.playerScrubGesture(
             enabled = enabled,
             displayedValue = displayed,
+            currentValue = { latestValue.value },
             label = label,
             onDragStateChange = { isDown ->
                 if (isDown && !dragging) {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    dragFraction = latestValue.value
                 }
                 dragging = isDown
             },

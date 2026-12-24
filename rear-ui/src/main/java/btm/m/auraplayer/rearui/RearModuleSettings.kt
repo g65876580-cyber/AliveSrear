@@ -22,6 +22,8 @@ data class RearModuleConfig(
     val lyricSource: RearLyricSource = RearLyricSource.AUTO,
     /** Bumped by the settings UI to ask the host to search the current song again. */
     val lyricSearchRevision: Long = 0L,
+    /** Whether the settings preview shows the crop frame and consumes drags for moving/resizing. */
+    val previewEditBoundary: Boolean = true,
 )
 
 object RearModuleConfigCodec {
@@ -30,6 +32,7 @@ object RearModuleConfigCodec {
         .put("autoSearchApps", JSONArray(config.autoSearchApps.sorted()))
         .put("lyricSource", config.lyricSource.name)
         .put("lyricSearchRevision", config.lyricSearchRevision)
+        .put("previewEditBoundary", config.previewEditBoundary)
         .toString()
 
     fun decode(raw: String?): RearModuleConfig {
@@ -49,6 +52,7 @@ object RearModuleConfigCodec {
                 RearLyricSource.entries.firstOrNull { it.name == name } ?: defaults.lyricSource
             },
             lyricSearchRevision = json.optLong("lyricSearchRevision", defaults.lyricSearchRevision),
+            previewEditBoundary = json.optBoolean("previewEditBoundary", defaults.previewEditBoundary),
         )
     }
 }

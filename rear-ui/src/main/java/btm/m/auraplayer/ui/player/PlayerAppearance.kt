@@ -509,22 +509,86 @@ internal fun AnimatedPlayerArtwork(
     var current by remember { mutableStateOf(artwork) }
     var currentKey by remember { mutableStateOf(transitionKey) }
     var previous by remember { mutableStateOf<String?>(null) }
+    var pendingArtwork by remember { mutableStateOf<String?>(null) }
+    var pendingKey by remember { mutableStateOf<String?>(null) }
+    var incomingState by remember { mutableIntStateOf(0) }
     val progress = remember { Animatable(1f) }
+    val transitionSpec = tween<Float>(
+        durationMillis = if (animation == CoverAnimation.DEFAULT) 450 else 480,
+        easing = FastOutSlowInEasing,
+    )
     if (!enabled && (artwork != current || transitionKey != currentKey)) {
         current = artwork
         currentKey = transitionKey
         previous = null
+        pendingArtwork = null
+        pendingKey = null
     }
     LaunchedEffect(artwork, transitionKey, enabled, animation) {
         if (artwork == current && transitionKey == currentKey && previous == null && progress.value >= 0.999f) return@LaunchedEffect
-        if (artwork != current || transitionKey != currentKey) { previous = current; current = artwork; currentKey = transitionKey }
-        if (enabled) { progress.snapTo(0f); progress.animateTo(1f, tween(if (animation == CoverAnimation.DEFAULT) 300 else 480, easing = FastOutSlowInEasing)) }
-        else progress.snapTo(1f)
-        previous = null
+        if (!enabled) {
+            current = artwork
+            currentKey = transitionKey
+            previous = null
+            pendingArtwork = null
+            pendingKey = null
+            progress.snapTo(1f)
+            return@LaunchedEffect
+        }
+        if (artwork == current && transitionKey == currentKey) {
+            if (previous != null && progress.value < 1f) {
+                progress.animateTo(1f, transitionSpec)
+                previous = null
+            }
+            return@LaunchedEffect
+        }
+        // Keep showing the previous cover while the next artwork is being loaded.
+        if (artwork.isBlank()) {
+            previous = current
+            current = artwork
+            currentKey = transitionKey
+            pendingArtwork = null
+            pendingKey = null
+            progress.snapTo(0f)
+            progress.animateTo(1f, transitionSpec)
+            previous = null
+            return@LaunchedEffect
+        }
+        incomingState = 0
+        pendingArtwork = artwork
+        pendingKey = transitionKey
+        val ready = snapshotFlow { incomingState }.first { it != 0 }
+        if (ready == 1) {
+            if (transitionKey == currentKey) {
+                // Same song, refined artwork URI (e.g. resolved local cache file): swap it in
+                // without replaying the cover transition a second time.
+                pendingArtwork = null
+                pendingKey = null
+                previous = null
+                current = artwork
+                progress.snapTo(1f)
+            } else {
+                previous = current
+                current = artwork
+                currentKey = transitionKey
+                pendingArtwork = null
+                pendingKey = null
+                progress.snapTo(0f)
+                progress.animateTo(1f, transitionSpec)
+                previous = null
+            }
+        } else {
+            pendingArtwork = null
+            pendingKey = null
+        }
     }
     val t = progress.value
     fun Modifier.frame(incoming: Boolean): Modifier {
-        val blurDp = if (animation == CoverAnimation.BLUR) 18f * if (incoming) 1f - t else t else 0f
+        val blurDp = when (animation) {
+            CoverAnimation.BLUR -> 18f * if (incoming) 1f - t else t
+            CoverAnimation.DEFAULT -> if (incoming) 12f * (1f - t) else 0f
+            else -> 0f
+        }
         return graphicsLayer {
             val at = if (incoming) 1f - t else t
             val slideWidth = maxOf(size.width, slideDistancePx ?: size.width)
@@ -532,13 +596,13 @@ internal fun AnimatedPlayerArtwork(
             this.shape = shape
             clip = true
             when (animation) {
-                CoverAnimation.DEFAULT -> alpha = if (incoming) t else 1f - t
+                CoverAnimation.DEFAULT -> alpha = if (incoming) t else 1f
                 CoverAnimation.CARD -> {
                     translationX = slideWidth * at * if (incoming) 1f else -.35f
                     rotationZ = at * if (incoming) 8f else -6f
                     scaleX = 1f - .08f * at; scaleY = scaleX; alpha = 1f - at
                 }
-                CoverAnimation.BLUR -> alpha = 1f - at
+                CoverAnimation.BLUR -> alpha = if (incoming) t else 1f
                 CoverAnimation.COVER -> { if (incoming) translationX = slideWidth * (1f - t) }
                 CoverAnimation.PAGE -> {
                     transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, .5f)
@@ -589,6 +653,17 @@ internal fun AnimatedPlayerArtwork(
             .apply { if (placeholderKey != null) placeholderMemoryCacheKey(placeholderKey) }
             .build()
     }
+    val pendingRequest = remember(pendingArtwork, context) {
+        pendingArtwork?.let {
+            val placeholderKey = findCachedArtworkMemoryEntry(SingletonImageLoader.get(context), it)?.key
+            ImageRequest.Builder(context)
+                .data(it)
+                .size(1600)
+                .precision(Precision.INEXACT)
+                .apply { if (placeholderKey != null) placeholderMemoryCacheKey(placeholderKey) }
+                .build()
+        }
+    }
     val previousOnTop = animation == CoverAnimation.STACK
     Box(Modifier.fillMaxSize()) {
         previousRequest?.let {
@@ -618,6 +693,19 @@ internal fun AnimatedPlayerArtwork(
                 )?.let { ratio -> onAspectRatioResolved?.invoke(ratio) }
             },
         )
+        pendingRequest?.let { request ->
+            AsyncImage(
+                request,
+                null,
+                Modifier
+                    .fillMaxSize()
+                    .zIndex(2f)
+                    .graphicsLayer { alpha = 0f },
+                contentScale = ContentScale.Crop,
+                onSuccess = { incomingState = 1 },
+                onError = { incomingState = 2 },
+            )
+        }
     }
 }
 

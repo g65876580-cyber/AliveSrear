@@ -23,7 +23,7 @@ AliveSrear 是独立的 LSPosed 模块，包名 `btm.m.alivesmusic.rearhook`，�
 
 - 文件：`AliveSrear-v0.1.4.apk`
 - 大小：6,442,697 字节
-- SHA-256：`a37bb8850b6cc7ab96d6bd852219cffa9c0a28ed2a39a53d87b4ea8255e294a5`
+- SHA-256：`09bd36f3d181bf9b2f315cc25b8e4fa79db7613119244e9608c4e3edaef20cbf`
 - 签名证书：`CN=AliveS RearScreen, OU=Android, O=AliveS`（发布签名，非 debug 签名）
 - 版本：versionName `0.1.4`，versionCode `21`，targetSdk `36`
 

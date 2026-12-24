@@ -1182,7 +1182,7 @@ private fun MainSettingsPage(
     } == true
     val updateSummary = when {
         checkingUpdate -> "正在检查…"
-        updateIsNewer -> "发现新版本 ${updateInfo?.tagName}，点按重新检查"
+        updateIsNewer -> "发现新版本 ${updateInfo?.tagName}，点按前往 GitHub Release"
         updateCheckFailed -> "检查失败，点按重试"
         updateInfo != null -> "当前 v$MODULE_VERSION · 已是最新"
         else -> "当前 v$MODULE_VERSION · 点按检查"
@@ -1769,7 +1769,14 @@ private fun MainSettingsPage(
                             summary = updateSummary,
                             icon = MiuixIcons.Symbol.Update.toImageVector(),
                             accent = BadgeGreen,
-                        ) { checkForUpdates(true) }
+                        ) {
+                            val info = updateInfo
+                            if (updateIsNewer && info != null) {
+                                openExternalUrl(context, info.releaseUrl)
+                            } else {
+                                checkForUpdates(true)
+                            }
+                        }
                         SettingsArrowPreference(
                             title = "Aura Player",
                             summary = "背屏界面与视觉样式来源（AGPL-3.0-or-later）",

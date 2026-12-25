@@ -214,7 +214,7 @@ private enum class SettingsCategory(val title: String, val summary: String) {
 
 private val PreferencePadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
 private val FrameRateCapOptions = listOf(0, 1, 5, 10, 15, 24, 30, 45, 60, 90, 120)
-private const val MODULE_VERSION = "0.2.0"
+private const val MODULE_VERSION = "0.3.0"
 private const val LYRIC_OFFSET_STEP_MS = 50
 
 // The same saturated badge palette as AliveSmusic's main settings page.
@@ -233,8 +233,8 @@ private const val ALIVESMUSIC_GITHUB = "https://github.com/1989930042-pixel/Aliv
 private const val MIUIX_GITHUB = "https://github.com/compose-miuix-ui/miuix"
 private const val REAREYE_GITHUB = "https://github.com/killerprojecte/REAREye"
 
-private val PreviewGlassBandHeight = 36.dp
-private val PreviewGlassBlur = 16.dp
+private val PreviewGlassBandHeight = 40.dp
+private val PreviewGlassBlur = 20.dp
 
 @Composable
 private fun RearSettingsScreen() {
@@ -434,10 +434,22 @@ private fun OobePage(
         Unit
     }
 
+    val accent = MiuixTheme.colorScheme.primary
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(background),
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        accent.copy(alpha = 0.12f),
+                        background.copy(alpha = 0f),
+                        background,
+                        background,
+                    ),
+                    startY = 0f,
+                    endY = 900f,
+                ),
+            ),
     ) {
         Column(
             modifier = Modifier
@@ -454,8 +466,8 @@ private fun OobePage(
             ) {
                 Text(
                     text = "AliveSrear",
-                    style = MiuixTheme.textStyles.title3,
-                    fontWeight = FontWeight.SemiBold,
+                    style = MiuixTheme.textStyles.title2,
+                    fontWeight = FontWeight.Bold,
                     color = MiuixTheme.colorScheme.onBackground,
                 )
                 Spacer(Modifier.weight(1f))
@@ -466,8 +478,9 @@ private fun OobePage(
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
+                            .background(MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.78f))
                             .clickable(onClick = onSkip)
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
                     )
                 }
             }
@@ -552,13 +565,13 @@ private fun OobePage(
                     Box(
                         modifier = Modifier
                             .padding(horizontal = 4.dp)
-                            .size(if (index == step) 8.dp else 6.dp)
+                            .size(width = if (index == step) 22.dp else 6.dp, height = 6.dp)
                             .clip(RoundedCornerShape(50))
                             .background(
                                 if (index == step) {
                                     MiuixTheme.colorScheme.primary
                                 } else {
-                                    MiuixTheme.colorScheme.onBackground.copy(alpha = 0.22f)
+                                    MiuixTheme.colorScheme.onBackground.copy(alpha = 0.18f)
                                 },
                             ),
                     )
@@ -574,7 +587,7 @@ private fun OobePage(
                     Button(
                         onClick = { goToStep(step - 1) },
                         modifier = Modifier.weight(1f),
-                        cornerRadius = 16.dp,
+                        cornerRadius = 22.dp,
                     ) {
                         Text("上一步")
                     }
@@ -584,7 +597,7 @@ private fun OobePage(
                         if (step == totalSteps - 1) onFinish() else goToStep(step + 1)
                     },
                     modifier = Modifier.weight(1f),
-                    cornerRadius = 16.dp,
+                    cornerRadius = 22.dp,
                     colors = ButtonDefaults.buttonColorsPrimary(),
                 ) {
                     Text(if (step == totalSteps - 1) "进入设置" else "下一步")
@@ -630,17 +643,32 @@ private fun OobeWelcomeStep() {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Image(
-            painter = painterResource(R.drawable.alives_rear_logo),
-            contentDescription = "AliveSrear",
+        Box(
             modifier = Modifier
-                .size(84.dp)
-                .clip(RoundedCornerShape(22.dp)),
-        )
+                .size(108.dp)
+                .clip(RoundedCornerShape(30.dp))
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            BadgePurple.copy(alpha = 0.24f),
+                            BadgeBlue.copy(alpha = 0.16f),
+                        ),
+                    ),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(
+                painter = painterResource(R.drawable.alives_rear_logo),
+                contentDescription = "AliveSrear",
+                modifier = Modifier
+                    .size(84.dp)
+                    .clip(RoundedCornerShape(22.dp)),
+            )
+        }
         Text(
             text = "欢迎使用 AliveSrear",
-            style = MiuixTheme.textStyles.title3,
-            fontWeight = FontWeight.SemiBold,
+            style = MiuixTheme.textStyles.title2,
+            fontWeight = FontWeight.Bold,
             color = MiuixTheme.colorScheme.onBackground,
         )
         Text(
@@ -735,8 +763,8 @@ private fun OobeCheckStep(
     ) {
         Text(
             text = "环境检查",
-            style = MiuixTheme.textStyles.title3,
-            fontWeight = FontWeight.SemiBold,
+            style = MiuixTheme.textStyles.title2,
+            fontWeight = FontWeight.Bold,
             color = MiuixTheme.colorScheme.onBackground,
         )
         SettingsCard {
@@ -804,8 +832,8 @@ private fun OobePreviewStep(rearConfig: RearScreenConfig) {
     ) {
         Text(
             text = "背屏预览",
-            style = MiuixTheme.textStyles.title3,
-            fontWeight = FontWeight.SemiBold,
+            style = MiuixTheme.textStyles.title2,
+            fontWeight = FontWeight.Bold,
             color = MiuixTheme.colorScheme.onBackground,
         )
         Text(
@@ -847,8 +875,8 @@ private fun OobeDoneStep(hostCheck: OobeCheckState) {
     ) {
         Text(
             text = "一切准备就绪",
-            style = MiuixTheme.textStyles.title3,
-            fontWeight = FontWeight.SemiBold,
+            style = MiuixTheme.textStyles.title2,
+            fontWeight = FontWeight.Bold,
             color = MiuixTheme.colorScheme.onBackground,
         )
         Text(
@@ -1032,6 +1060,7 @@ private fun MainSettingsPage(
     }.ifEmpty { listOf("不显示") }.joinToString("、")
 
     var query by remember { mutableStateOf("") }
+    var searchExpanded by remember { mutableStateOf(false) }
     var category by remember { mutableStateOf<SettingsCategory?>(null) }
     val previewTopYRef = remember { floatArrayOf(0f) }
     var previewAnimFromY by remember { mutableStateOf<Float?>(null) }
@@ -1092,8 +1121,13 @@ private fun MainSettingsPage(
     val background = settingsBackground(dark)
     val scrollBehavior = MiuixScrollBehavior()
     val view = LocalView.current
-    BackHandler(enabled = category != null) {
-        changeCategory(null)
+    BackHandler(enabled = searchExpanded || category != null) {
+        if (searchExpanded) {
+            searchExpanded = false
+            query = ""
+        } else {
+            changeCategory(null)
+        }
     }
     LaunchedEffect(category) {
         val saved = savedScrollPositions[category]
@@ -1220,12 +1254,57 @@ private fun MainSettingsPage(
         modifier = Modifier.fillMaxSize(),
         containerColor = background,
         topBar = {
-            if (!previewPinned) {
+            if (searchExpanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(background)
+                        .onSizeChanged {
+                            topBarHeightPx = maxOf(topBarHeightPx, it.height)
+                        },
+                ) {
+                    SmallTopAppBar(
+                        title = "",
+                        color = background,
+                        navigationIcon = {
+                            BackButton {
+                                searchExpanded = false
+                                query = ""
+                            }
+                        },
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                    ) {
+                        SettingsSearchField(query = query, onQueryChange = { query = it })
+                    }
+                }
+            } else if (!previewPinned) {
                 TopAppBar(
                     title = pageTitle,
                     largeTitle = pageTitle,
                     color = background,
                     scrollBehavior = scrollBehavior,
+                    navigationIcon = {
+                        if (category != null) BackButton { changeCategory(null) }
+                    },
+                    actions = {
+                        if (category == null) {
+                            IconButton(
+                                onClick = { searchExpanded = true },
+                                modifier = Modifier.size(48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = MiuixIcons.Symbol.Search.toImageVector(),
+                                    contentDescription = "搜索设置",
+                                    modifier = Modifier.size(22.dp),
+                                    tint = MiuixTheme.colorScheme.onBackground,
+                                )
+                            }
+                        }
+                    },
                     modifier = Modifier
                         .graphicsLayer {
                             alpha = (previewTopDistancePx.value / topBarFadeDistancePx)
@@ -1269,7 +1348,7 @@ private fun MainSettingsPage(
                     } + 10.dp,
                     bottom = 10.dp,
                 ),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
             if (category == null) {
                 pageItem(key = "master_switch") {
@@ -1282,10 +1361,6 @@ private fun MainSettingsPage(
                             accent = BadgeGreen,
                         ) { checked -> persistModule { it.copy(moduleEnabled = checked) } }
                     }
-                }
-
-                pageItem(key = "settings_search") {
-                    SettingsSearchField(query = query, onQueryChange = { query = it })
                 }
 
                 pageItem(key = "host_status") {
@@ -1445,13 +1520,18 @@ private fun MainSettingsPage(
                 }
             }
             if (category == null && !searching) {
-                pageItem(key = "settings_categories") {
-                    SettingsSection("设置分类") {
+                val categoryGroups = listOf(
+                    listOf(SettingsCategory.APPEARANCE, SettingsCategory.LYRICS, SettingsCategory.PLAYBACK),
+                    listOf(SettingsCategory.PERFORMANCE, SettingsCategory.AOD_LAYOUT),
+                    listOf(SettingsCategory.SEARCH, SettingsCategory.SYSTEM),
+                )
+                categoryGroups.forEachIndexed { groupIndex, group ->
+                    pageItem(key = "settings_categories_$groupIndex") {
                         SettingsCard {
-                            SettingsCategory.entries.forEach { itemCategory ->
+                            group.forEach { itemCategory ->
                                 SettingsArrowPreference(
                                     title = itemCategory.title,
-                                    summary = itemCategory.summary,
+                                    summary = null,
                                     icon = when (itemCategory) {
                                         SettingsCategory.APPEARANCE ->
                                             MiuixIcons.Symbol.Theme.toImageVector()
@@ -1506,7 +1586,7 @@ private fun MainSettingsPage(
                                 },
                                 onValueChangeFinished = {},
                                 title = "模糊强度",
-                                summary = "仅作用于「模糊」界面主题：0% 最清晰，100% 默认，300% 最模糊",
+                                summary = "仅「模糊」界面主题生效",
                                 valueText = "${(rearConfig.controlBlurStrength * 100f).roundToInt()}%",
                                 valueRange = 0f..300f,
                                 startAction = {
@@ -2376,7 +2456,7 @@ private fun settingsCardColor(): Color {
 }
 
 private fun settingsBackground(dark: Boolean): Color =
-    if (dark) Color(0xFF1B1B1D) else Color(0xFFF2F2F7)
+    if (dark) Color(0xFF1C1C1E) else Color(0xFFF2F2F7)
 
 private fun matchesSettingsQuery(query: String, vararg keywords: String): Boolean {
     val q = query.trim()
@@ -2391,7 +2471,7 @@ private fun SettingsCard(
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
-        cornerRadius = 26.dp,
+        cornerRadius = 22.5.dp,
         insideMargin = PaddingValues(0.dp),
         colors = CardDefaults.defaultColors(color = settingsCardColor()),
         content = content,
@@ -3234,10 +3314,10 @@ private fun SettingsSection(
             text = title,
             style = MiuixTheme.textStyles.body2,
             fontWeight = FontWeight.SemiBold,
-            color = if (dark) Color(0xFF9898A3) else Color(0xFF6D6D78),
+            color = if (dark) Color(0xFF98989F) else Color(0xFF6D6D78),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 12.dp, bottom = 7.dp),
+                .padding(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 4.dp),
         )
         SettingsCard(modifier = cardModifier, content = content)
     }

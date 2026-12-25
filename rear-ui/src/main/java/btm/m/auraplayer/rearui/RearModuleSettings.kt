@@ -16,6 +16,10 @@ enum class RearLyricSource {
 }
 
 data class RearModuleConfig(
+    /** Master switch; when off the host restores the system music page in real time. */
+    val moduleEnabled: Boolean = true,
+    /** Players in this set fall back to the system music page in real time. */
+    val blacklistApps: Set<String> = emptySet(),
     val autoSearchOnlySelected: Boolean = false,
     val autoSearchApps: Set<String> = emptySet(),
     /** AUTO keeps the built-in word-timing-first order; the others restrict the search to one source. */
@@ -28,6 +32,8 @@ data class RearModuleConfig(
 
 object RearModuleConfigCodec {
     fun encode(config: RearModuleConfig): String = JSONObject()
+        .put("moduleEnabled", config.moduleEnabled)
+        .put("blacklistApps", JSONArray(config.blacklistApps.sorted()))
         .put("autoSearchOnlySelected", config.autoSearchOnlySelected)
         .put("autoSearchApps", JSONArray(config.autoSearchApps.sorted()))
         .put("lyricSource", config.lyricSource.name)
@@ -45,7 +51,15 @@ object RearModuleConfigCodec {
                 array.optString(i).takeIf { it.isNotBlank() }?.let(apps::add)
             }
         }
+        val blacklist = LinkedHashSet<String>()
+        json.optJSONArray("blacklistApps")?.let { array ->
+            for (i in 0 until array.length()) {
+                array.optString(i).takeIf { it.isNotBlank() }?.let(blacklist::add)
+            }
+        }
         return RearModuleConfig(
+            moduleEnabled = json.optBoolean("moduleEnabled", defaults.moduleEnabled),
+            blacklistApps = blacklist,
             autoSearchOnlySelected = json.optBoolean("autoSearchOnlySelected", defaults.autoSearchOnlySelected),
             autoSearchApps = apps,
             lyricSource = json.optString("lyricSource").let { name ->

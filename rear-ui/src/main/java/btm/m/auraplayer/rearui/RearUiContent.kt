@@ -32,6 +32,7 @@ fun RearUiContent(
     onExit: () -> Unit = {},
     backgroundOnly: Boolean = false,
     onLyricsPageChanged: (Boolean) -> Unit = {},
+    onAodDrag: ((RearAodComponent, Float, Float) -> Unit)? = null,
 ) {
     val app = LocalContext.current.applicationContext as AuraApplication
     val settings = app.settings.value
@@ -62,6 +63,7 @@ fun RearUiContent(
                 palette = settings.palette,
             ),
         ) {
+            val playerPackage by app.mediaPackage.state.collectAsState()
             RearPlayerScreen(
                 model = model,
                 isAodMode = isAodMode,
@@ -70,6 +72,8 @@ fun RearUiContent(
                 onExit = onExit,
                 backgroundOnly = backgroundOnly,
                 onLyricsPageChanged = onLyricsPageChanged,
+                onAodDrag = onAodDrag,
+                playerPackage = playerPackage,
             )
         }
     }

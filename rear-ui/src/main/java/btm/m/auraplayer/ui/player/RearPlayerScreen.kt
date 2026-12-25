@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package btm.m.auraplayer.ui.player
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -29,6 +32,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -87,8 +91,10 @@ import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -126,6 +132,9 @@ import btm.m.auraplayer.lyrics.LyricLine
 import btm.m.auraplayer.lyrics.PlayerLyricView
 import btm.m.auraplayer.playback.PlayerTheme
 import btm.m.auraplayer.rear.REAR_LYRIC_OFFSET_LIMIT_MS
+import btm.m.auraplayer.rear.REAR_AOD_OFFSET_LIMIT
+import btm.m.auraplayer.rear.REAR_AOD_SCALE_MAX
+import btm.m.auraplayer.rear.REAR_AOD_SCALE_MIN
 import btm.m.auraplayer.rear.REAR_BATTERY_OFFSET_LIMIT
 import btm.m.auraplayer.rear.RearColorMode
 import btm.m.auraplayer.rear.RearScreenOffPage
@@ -145,6 +154,7 @@ import btm.m.auraplayer.ui.fitCoverAspectRatio
 import btm.m.auraplayer.ui.rememberCoverAspectRatio
 import btm.m.auraplayer.rearui.LocalRearUiPreviewMode
 import btm.m.auraplayer.rearui.LocalRearUiPreviewModeChange
+import btm.m.auraplayer.rearui.RearAodComponent
 import btm.m.auraplayer.rearui.RearGestureGate
 import btm.m.auraplayer.rearui.RearUiPreviewMode
 import btm.m.auraplayer.ui.tr
@@ -175,6 +185,8 @@ fun RearPlayerScreen(
     onExit: () -> Unit = {},
     backgroundOnly: Boolean = false,
     onLyricsPageChanged: (Boolean) -> Unit = {},
+    onAodDrag: ((RearAodComponent, Float, Float) -> Unit)? = null,
+    playerPackage: String = "",
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as AuraApplication
@@ -190,6 +202,22 @@ fun RearPlayerScreen(
     }
 
     val song = model.current
+    val playerLogo = remember(playerPackage) {
+        if (playerPackage.isBlank()) {
+            null
+        } else {
+            runCatching {
+                val drawable = context.packageManager.getApplicationIcon(playerPackage)
+                val width = drawable.intrinsicWidth.coerceIn(1, 192)
+                val height = drawable.intrinsicHeight.coerceIn(1, 192)
+                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(bitmap)
+                drawable.setBounds(0, 0, width, height)
+                drawable.draw(canvas)
+                bitmap.asImageBitmap()
+            }.getOrNull()
+        }
+    }
     val artwork = song?.artwork.orEmpty()
     val colorStyle = btm.m.auraplayer.ui.LocalAuraColorStyle.current
     val palette = rememberPlayerMonetPalette(artwork)
@@ -423,7 +451,27 @@ fun RearPlayerScreen(
             val compact = maxHeight < 210.dp || contentWidth < 290.dp
             val controlCoverSize = if (compact) 59.dp else 68.dp
             val lyricsCoverSize = 32.dp
-            val aodCoverSize = (maxHeight * 0.44f).coerceIn(66.dp, 88.dp)
+            val aodDensity = LocalDensity.current
+            val aodWidthPx = with(aodDensity) { maxWidth.toPx() }.coerceAtLeast(1f)
+            val aodHeightPx = with(aodDensity) { maxHeight.toPx() }.coerceAtLeast(1f)
+            val aodCoverScale = rearConfig.aodCoverScale.coerceIn(REAR_AOD_SCALE_MIN, REAR_AOD_SCALE_MAX)
+            val aodInfoScale = rearConfig.aodInfoScale.coerceIn(REAR_AOD_SCALE_MIN, REAR_AOD_SCALE_MAX)
+            val aodBatteryScale = rearConfig.aodBatteryScale.coerceIn(REAR_AOD_SCALE_MIN, REAR_AOD_SCALE_MAX)
+            val aodCoverSizeBase = (maxHeight * 0.44f).coerceIn(66.dp, 88.dp)
+            val aodCoverSize = (aodCoverSizeBase * aodCoverScale).coerceAtMost(maxHeight.coerceAtLeast(1.dp))
+            val aodTextHeight = 20.dp * aodInfoScale
+            val aodTotalHeight = aodCoverSize + 8.dp + aodTextHeight
+            val aodCoverX = (maxWidth * rearConfig.aodCoverOffsetX.coerceIn(-REAR_AOD_OFFSET_LIMIT, REAR_AOD_OFFSET_LIMIT))
+                .coerceIn(0.dp, (maxWidth - aodCoverSize).coerceAtLeast(0.dp))
+            val aodCoverY = (((maxHeight - aodTotalHeight) / 2f).coerceAtLeast(0.dp) +
+                maxHeight * rearConfig.aodCoverOffsetY.coerceIn(-REAR_AOD_OFFSET_LIMIT, REAR_AOD_OFFSET_LIMIT))
+                .coerceIn(0.dp, (maxHeight - aodCoverSize).coerceAtLeast(0.dp))
+            val aodInfoShift = maxWidth * rearConfig.aodInfoOffsetX.coerceIn(-REAR_AOD_OFFSET_LIMIT, REAR_AOD_OFFSET_LIMIT)
+            val aodInfoY = ((aodCoverY + aodCoverSize + 8.dp) +
+                maxHeight * rearConfig.aodInfoOffsetY.coerceIn(-REAR_AOD_OFFSET_LIMIT, REAR_AOD_OFFSET_LIMIT))
+                .coerceIn(0.dp, (maxHeight - aodTextHeight).coerceAtLeast(0.dp))
+            val aodDragEnabled = previewMode == RearUiPreviewMode.AOD && onAodDrag != null
+            val latestAodDrag = rememberUpdatedState(onAodDrag)
 
             val topVolumeRoom = contentWidth - controlCoverSize - 28.dp
             val showTopVolume = rearConfig.showVolume && topVolumeRoom >= 64.dp
@@ -442,10 +490,6 @@ fun RearPlayerScreen(
             val bandGap = ((maxHeight - controlContentHeight) / gapCount).coerceIn(3.dp, 18.dp)
 
             val controlInfoY = controlCoverSize + bandGap
-            // AOD shows only the cover and the song name, so the block is one line tall.
-            val aodTotalHeight = aodCoverSize + 8.dp + 20.dp
-            val aodCoverY = ((maxHeight - aodTotalHeight) / 2f).coerceAtLeast(0.dp)
-            val aodInfoY = aodCoverY + aodCoverSize + 8.dp
 
             val coverSize by transition.animateDp(transitionSpec = { spatialSpec() }, label = "coverSize") { mode ->
                 when (mode) {
@@ -468,6 +512,9 @@ fun RearPlayerScreen(
                     RearDisplayMode.AOD -> aodCoverY
                 }
             }
+            val coverX by transition.animateDp(transitionSpec = { spatialSpec() }, label = "coverX") { mode ->
+                if (mode == RearDisplayMode.AOD) aodCoverX else 0.dp
+            }
             val infoX by transition.animateDp(transitionSpec = { spatialSpec() }, label = "infoX") { mode ->
                 when (mode) {
                     RearDisplayMode.CONTROL -> 0.dp
@@ -486,9 +533,13 @@ fun RearPlayerScreen(
                 when (mode) {
                     RearDisplayMode.CONTROL -> 1f
                     RearDisplayMode.LYRICS -> 0.86f
-                    RearDisplayMode.AOD -> 1.16f
+                    RearDisplayMode.AOD -> 1.16f * aodInfoScale
                 }
             }
+            val aodInfoShiftX by transition.animateDp(
+                transitionSpec = { spatialSpec() },
+                label = "aodInfoShiftX",
+            ) { mode -> if (mode == RearDisplayMode.AOD) aodInfoShift else 0.dp }
 
             val controlsAlpha by transition.animateFloat(transitionSpec = { floatSpec() }, label = "ctrlAlpha") { mode ->
                 if (mode == RearDisplayMode.CONTROL) 1f else 0f
@@ -523,7 +574,6 @@ fun RearPlayerScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = infoTopPaddingInControl)
                         .graphicsLayer { alpha = controlsAlpha }
                         .then(
                             if (controlsBlur > 0.2.dp) {
@@ -531,7 +581,8 @@ fun RearPlayerScreen(
                             } else {
                                 Modifier
                             },
-                        ),
+                        )
+                        .padding(top = infoTopPaddingInControl),
                     horizontalAlignment = Alignment.Start,
                     verticalArrangement = Arrangement.spacedBy(bandGap),
                 ) {
@@ -781,8 +832,15 @@ fun RearPlayerScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(top = lyricsTopPadding)
                         .graphicsLayer { alpha = lyricsAlpha }
+                        .then(
+                            if (lyricsBlur > 0.2.dp) {
+                                Modifier.blur(lyricsBlur, BlurredEdgeTreatment.Unbounded)
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .padding(top = lyricsTopPadding)
                         .onGloballyPositioned { coordinates ->
                             val bounds = coordinates.boundsInWindow()
                             RearGestureGate.setLyricsRegion(
@@ -793,14 +851,7 @@ fun RearPlayerScreen(
                                     bounds.bottom - gestureBottomInsetPx,
                                 ),
                             )
-                        }
-                        .then(
-                            if (lyricsBlur > 0.2.dp) {
-                                Modifier.blur(lyricsBlur, BlurredEdgeTreatment.Unbounded)
-                            } else {
-                                Modifier
-                            },
-                        ),
+                        },
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     if (model.lyrics.isEmpty()) {
@@ -847,8 +898,11 @@ fun RearPlayerScreen(
             // Shared seamless Cover (adapts aspect ratio when irregular cover adaptation is enabled)
             Box(
                 modifier = Modifier
-                    .offset { IntOffset(0, coverY.roundToPx()) }
-                    .size(coverSize),
+                    .offset { IntOffset(coverX.roundToPx(), coverY.roundToPx()) }
+                    .size(coverSize)
+                    .aodPreviewDrag(aodDragEnabled, aodWidthPx, aodHeightPx) { dx, dy ->
+                        latestAodDrag.value?.invoke(RearAodComponent.COVER, dx, dy)
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
@@ -871,6 +925,27 @@ fun RearPlayerScreen(
                         shape = coverShape,
                         onAspectRatioResolved = if (adaptIrregular) ({ measuredRearRatio = it }) else null,
                     )
+                }
+                if (rearConfig.showPlayerLogo && playerLogo != null) {
+                    val logoSize = (coverSize * 0.28f).coerceIn(9.dp, 22.dp)
+                    val logoPad = (coverSize * 0.045f).coerceIn(1.dp, 5.dp)
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(logoPad)
+                            .size(logoSize)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.Black.copy(alpha = 0.55f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Image(
+                            bitmap = playerLogo,
+                            contentDescription = "播放器",
+                            modifier = Modifier
+                                .size((logoSize - 2.dp).coerceAtLeast(1.dp))
+                                .clip(RoundedCornerShape(50)),
+                        )
+                    }
                 }
             }
 
@@ -899,8 +974,9 @@ fun RearPlayerScreen(
             ) { mode ->
                 if (mode == RearDisplayMode.LYRICS) REAR_LYRIC_COVER_BASE_GAP_DP.dp else 0.dp
             }
-            val headerOffsetX = (infoX - lyricsLeftBleed).coerceAtLeast(0.dp)
-            val headerWidth = (maxWidth - infoX - lyricsEndReserve + lyricsLeftBleed)
+            val headerOffsetX = (infoX - lyricsLeftBleed + aodInfoShiftX)
+                .coerceIn(0.dp, (maxWidth - 60.dp).coerceAtLeast(0.dp))
+            val headerWidth = (maxWidth - infoX - lyricsEndReserve + lyricsLeftBleed - aodInfoShiftX)
                 .coerceAtLeast(60.dp)
             RearTitleHeader(
                 title = song.title,
@@ -920,7 +996,10 @@ fun RearPlayerScreen(
                 onExitLyrics = { setRearLyricsMode(false) },
                 modifier = Modifier
                     .offset { IntOffset(headerOffsetX.roundToPx(), infoY.roundToPx()) }
-                    .width(headerWidth),
+                    .width(headerWidth)
+                    .aodPreviewDrag(aodDragEnabled, aodWidthPx, aodHeightPx) { dx, dy ->
+                        latestAodDrag.value?.invoke(RearAodComponent.INFO, dx, dy)
+                    },
             )
             }
 
@@ -943,8 +1022,22 @@ fun RearPlayerScreen(
             )
             // +20% horizontally aligns with the system clock; in AOD the battery settles
             // just below the clock at that same horizontal position.
-            val batteryAodX = maxWidth * REAR_BATTERY_AOD_X_FRACTION
-            val batteryAodY = maxHeight * REAR_BATTERY_AOD_Y_FRACTION
+            val batteryDensity = LocalDensity.current
+            val batteryDragWidthPx = with(batteryDensity) { maxWidth.toPx() }.coerceAtLeast(1f)
+            val batteryDragHeightPx = with(batteryDensity) { maxHeight.toPx() }.coerceAtLeast(1f)
+            val batteryAodScaleValue = rearConfig.aodBatteryScale.coerceIn(REAR_AOD_SCALE_MIN, REAR_AOD_SCALE_MAX)
+            val batteryAodDragEnabled = previewMode == RearUiPreviewMode.AOD && onAodDrag != null
+            val batteryLatestAodDrag = rememberUpdatedState(onAodDrag)
+            val batteryAodX = (maxWidth * (REAR_BATTERY_AOD_X_FRACTION +
+                rearConfig.aodBatteryOffsetX.coerceIn(-REAR_AOD_OFFSET_LIMIT, REAR_AOD_OFFSET_LIMIT)))
+                .coerceIn(0.dp, maxWidth.coerceAtLeast(0.dp))
+            val batteryAodY = (maxHeight * (REAR_BATTERY_AOD_Y_FRACTION +
+                rearConfig.aodBatteryOffsetY.coerceIn(-REAR_AOD_OFFSET_LIMIT, REAR_AOD_OFFSET_LIMIT)))
+                .coerceIn(0.dp, maxHeight.coerceAtLeast(0.dp))
+            val batteryAodScale by batteryAodTransition.animateFloat(
+                transitionSpec = { tween(450, easing = FastOutSlowInEasing) },
+                label = "rearBatteryAodScale",
+            ) { aod -> if (aod) batteryAodScaleValue else 1f }
             val batteryOffsetX = batteryNormalX +
                 (batteryAodX - batteryNormalX) * batteryAodProgress
             val batteryOffsetY = batteryNormalY +
@@ -961,8 +1054,13 @@ fun RearPlayerScreen(
                         x = batteryOffsetX,
                         y = batteryOffsetY,
                     )
+                    .aodPreviewDrag(batteryAodDragEnabled, batteryDragWidthPx, batteryDragHeightPx) { dx, dy ->
+                        batteryLatestAodDrag.value?.invoke(RearAodComponent.BATTERY, dx, dy)
+                    }
                     .graphicsLayer {
                         alpha = batteryProgress
+                        scaleX = batteryAodScale
+                        scaleY = batteryAodScale
                         val blurPx = 12.dp.toPx() * (1f - batteryProgress)
                         renderEffect = if (blurPx > 0.1f) {
                             BlurEffect(blurPx, blurPx, TileMode.Decal)
@@ -1102,6 +1200,24 @@ private const val REAR_LYRIC_MARQUEE_CYCLE_PAUSE_MS = 850L
  * are explicitly zero in every resting phase. The text is drawn from the same measured layout
  * that calculates the scroll target, so very long artist strings are fully traversed.
  */
+private fun Modifier.aodPreviewDrag(
+    enabled: Boolean,
+    dragWidthPx: Float,
+    dragHeightPx: Float,
+    onDrag: (Float, Float) -> Unit,
+): Modifier {
+    if (!enabled) return this
+    return pointerInput(enabled, dragWidthPx, dragHeightPx) {
+        detectDragGestures { change, dragAmount ->
+            change.consume()
+            onDrag(
+                dragAmount.x / dragWidthPx.coerceAtLeast(1f),
+                dragAmount.y / dragHeightPx.coerceAtLeast(1f),
+            )
+        }
+    }
+}
+
 private fun Modifier.titleSwipeVisual(
     enabled: Boolean,
     offsetX: Float,
@@ -1699,10 +1815,7 @@ private data class RearBatteryState(
     val charging: Boolean,
 )
 
-private fun readRearBatteryState(context: Context): RearBatteryState {
-    val intent = runCatching {
-        context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-    }.getOrNull()
+private fun parseRearBatteryState(intent: Intent?): RearBatteryState {
     val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
     val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
     val percent = if (level >= 0 && scale > 0) {
@@ -1711,18 +1824,40 @@ private fun readRearBatteryState(context: Context): RearBatteryState {
         -1
     }
     val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+    val plugged = intent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
     val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
-        status == BatteryManager.BATTERY_STATUS_FULL
+        status == BatteryManager.BATTERY_STATUS_FULL ||
+        plugged != 0
     return RearBatteryState(percent, charging)
+}
+
+private fun readRearBatteryState(context: Context): RearBatteryState {
+    val intent = runCatching {
+        context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+    }.getOrNull()
+    return parseRearBatteryState(intent)
 }
 
 @Composable
 private fun rememberRearBatteryState(): RearBatteryState {
     val context = LocalContext.current
-    val state by produceState(initialValue = readRearBatteryState(context), context) {
-        while (true) {
-            value = readRearBatteryState(context)
-            delay(15_000L)
+    var state by remember { mutableStateOf(readRearBatteryState(context)) }
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(receiverContext: Context?, intent: Intent?) {
+                state = parseRearBatteryState(intent)
+            }
+        }
+        val registered = runCatching {
+            context.registerReceiver(
+                receiver,
+                IntentFilter(Intent.ACTION_BATTERY_CHANGED),
+                Context.RECEIVER_NOT_EXPORTED,
+            )
+        }.isSuccess
+        state = readRearBatteryState(context)
+        onDispose {
+            if (registered) runCatching { context.unregisterReceiver(receiver) }
         }
     }
     return state
@@ -1747,7 +1882,11 @@ private fun RearBatteryIndicator(
             maxLines = 1,
         )
         Spacer(Modifier.width(3.dp))
-        Canvas(modifier = Modifier.size(width = 22.dp, height = 11.dp)) {
+        Canvas(
+            modifier = Modifier
+                .size(width = 22.dp, height = 11.dp)
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen },
+        ) {
             val strokePx = 1.1.dp.toPx()
             val nubGap = 1.dp.toPx()
             val nubWidth = 1.7.dp.toPx()
@@ -1766,6 +1905,16 @@ private fun RearBatteryIndicator(
             val innerWidth = (bodyWidth - inset * 2f).coerceAtLeast(1f)
             val innerHeight = (size.height - inset * 2f).coerceAtLeast(1f)
             val fillWidth = innerWidth * (battery.percent / 100f)
+            if (battery.charging) {
+                // Faint wash behind the fill keeps the cut-out charging bolt visible even
+                // when the battery percentage is low.
+                drawRoundRect(
+                    color = ink.copy(alpha = 0.20f),
+                    topLeft = Offset(inset, inset),
+                    size = Size(innerWidth, innerHeight),
+                    cornerRadius = CornerRadius(1.2.dp.toPx(), 1.2.dp.toPx()),
+                )
+            }
             if (fillWidth > 0.5f) {
                 drawRoundRect(
                     color = if (battery.charging) ink else ink.copy(alpha = 0.86f),
@@ -1781,6 +1930,24 @@ private fun RearBatteryIndicator(
                 size = Size(nubWidth, nubHeight),
                 cornerRadius = CornerRadius(nubWidth / 2f, nubWidth / 2f),
             )
+            if (battery.charging) {
+                val boltW = bodyWidth * 0.42f
+                val boltH = innerHeight * 0.88f
+                val cx = bodyWidth * 0.5f
+                val midY = size.height * 0.5f
+                val topY = midY - boltH * 0.5f
+                val bottomY = midY + boltH * 0.5f
+                val bolt = Path().apply {
+                    moveTo(cx + boltW * 0.18f, topY)
+                    lineTo(cx - boltW * 0.50f, midY + boltH * 0.06f)
+                    lineTo(cx - boltW * 0.04f, midY + boltH * 0.06f)
+                    lineTo(cx - boltW * 0.18f, bottomY)
+                    lineTo(cx + boltW * 0.50f, midY - boltH * 0.06f)
+                    lineTo(cx + boltW * 0.04f, midY - boltH * 0.06f)
+                    close()
+                }
+                drawPath(bolt, color = Color.Black, blendMode = BlendMode.Clear)
+            }
         }
     }
 }

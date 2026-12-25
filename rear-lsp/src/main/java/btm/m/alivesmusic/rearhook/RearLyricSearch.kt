@@ -39,58 +39,75 @@ internal object RearLyricSearch {
         artist: String,
         durationMs: Long,
         preferredSource: RearLyricSource = RearLyricSource.AUTO,
+        preferredFirst: RearLyricSource? = null,
     ): Result? {
         val t = title.trim()
         val a = artist.trim()
         if (t.isEmpty()) return null
-        val tryQq = preferredSource == RearLyricSource.AUTO || preferredSource == RearLyricSource.QQ
-        val tryNetease = preferredSource == RearLyricSource.AUTO || preferredSource == RearLyricSource.NETEASE
-        val tryLrclib = preferredSource == RearLyricSource.AUTO || preferredSource == RearLyricSource.LRCLIB
-        if (tryQq) {
-            val qq = runCatching { qq(t, a, durationMs) }
-                .onFailure { Log.i(TAG, "qq lyric failed: ${it.message}") }
-                .getOrNull()
-            if (qq != null) return qq
-            if (a.isNotBlank()) {
-                val titleOnly = runCatching { qq(t, "", durationMs) }
-                    .onFailure { Log.i(TAG, "qq title-only lyric failed: ${it.message}") }
-                    .getOrNull()
-                if (titleOnly != null) {
-                    Log.i(TAG, "qq title-only fallback matched")
-                    return titleOnly
+        val order = when (preferredSource) {
+            RearLyricSource.AUTO -> {
+                val base = listOf(
+                    RearLyricSource.QQ,
+                    RearLyricSource.NETEASE,
+                    RearLyricSource.LRCLIB,
+                )
+                if (preferredFirst != null && preferredFirst != RearLyricSource.AUTO) {
+                    listOf(preferredFirst) + base.filter { it != preferredFirst }
+                } else {
+                    base
                 }
             }
+            else -> listOf(preferredSource)
         }
-        if (tryNetease) {
-            val netease = runCatching { netease(t, a, durationMs) }
-                .onFailure { Log.i(TAG, "netease lyric failed: ${it.message}") }
-                .getOrNull()
-            if (netease != null) return netease
-            if (a.isNotBlank()) {
-                val titleOnly = runCatching { netease(t, "", durationMs) }
-                    .onFailure { Log.i(TAG, "netease title-only lyric failed: ${it.message}") }
-                    .getOrNull()
-                if (titleOnly != null) {
-                    Log.i(TAG, "netease title-only fallback matched")
-                    return titleOnly
+        for (source in order) {
+            when (source) {
+                RearLyricSource.QQ -> {
+                    val qq = runCatching { qq(t, a, durationMs) }
+                        .onFailure { Log.i(TAG, "qq lyric failed: ${it.message}") }
+                        .getOrNull()
+                    if (qq != null) return qq
+                    if (a.isNotBlank()) {
+                        val titleOnly = runCatching { qq(t, "", durationMs) }
+                            .onFailure { Log.i(TAG, "qq title-only lyric failed: ${it.message}") }
+                            .getOrNull()
+                        if (titleOnly != null) {
+                            Log.i(TAG, "qq title-only fallback matched")
+                            return titleOnly
+                        }
+                    }
                 }
-            }
-        }
-        if (tryLrclib) {
-            val lrclib = runCatching { lrclib(t, a, durationMs) }
-                .onFailure { Log.i(TAG, "lrclib lyric failed: ${it.message}") }
-                .getOrNull()
-            if (lrclib != null) return lrclib
-            if (a.isNotBlank()) {
-                val titleOnly = runCatching { lrclib(t, "", durationMs) }
-                    .onFailure { Log.i(TAG, "lrclib title-only lyric failed: ${it.message}") }
-                    .getOrNull()
-                if (titleOnly != null) {
-                    Log.i(TAG, "lrclib title-only fallback matched")
-                    return titleOnly
+                RearLyricSource.NETEASE -> {
+                    val netease = runCatching { netease(t, a, durationMs) }
+                        .onFailure { Log.i(TAG, "netease lyric failed: ${it.message}") }
+                        .getOrNull()
+                    if (netease != null) return netease
+                    if (a.isNotBlank()) {
+                        val titleOnly = runCatching { netease(t, "", durationMs) }
+                            .onFailure { Log.i(TAG, "netease title-only lyric failed: ${it.message}") }
+                            .getOrNull()
+                        if (titleOnly != null) {
+                            Log.i(TAG, "netease title-only fallback matched")
+                            return titleOnly
+                        }
+                    }
                 }
+                RearLyricSource.LRCLIB -> {
+                    val lrclib = runCatching { lrclib(t, a, durationMs) }
+                        .onFailure { Log.i(TAG, "lrclib lyric failed: ${it.message}") }
+                        .getOrNull()
+                    if (lrclib != null) return lrclib
+                    if (a.isNotBlank()) {
+                        val titleOnly = runCatching { lrclib(t, "", durationMs) }
+                            .onFailure { Log.i(TAG, "lrclib title-only lyric failed: ${it.message}") }
+                            .getOrNull()
+                        if (titleOnly != null) {
+                            Log.i(TAG, "lrclib title-only fallback matched")
+                            return titleOnly
+                        }
+                    }
+                }
+                RearLyricSource.AUTO -> Unit
             }
-            return null
         }
         return null
     }

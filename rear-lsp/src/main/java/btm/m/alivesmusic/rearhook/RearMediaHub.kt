@@ -19,6 +19,7 @@ import btm.m.auraplayer.lyrics.LyricLine
 import btm.m.auraplayer.lyrics.LyricParse
 import btm.m.auraplayer.rearui.RearLivePreviewCodec
 import btm.m.auraplayer.rearui.RearLivePreviewSnapshot
+import btm.m.auraplayer.rearui.RearLyricSource
 import btm.m.auraplayer.rearui.RearModuleConfig
 import de.robv.android.xposed.XposedBridge
 import java.io.File
@@ -35,6 +36,7 @@ import java.io.FileOutputStream
 internal class RearMediaHub(
     private val context: Context,
     private val model: AuraViewModel,
+    private val onPackageChanged: (String) -> Unit = {},
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val sessionManager: MediaSessionManager? =
@@ -124,7 +126,7 @@ internal class RearMediaHub(
         } ?: sessions.firstOrNull { it.metadata != null } ?: sessions.firstOrNull()
 
         if (next?.sessionToken == controller?.sessionToken && next != null) {
-            currentPackage = next.packageName
+            setCurrentPackage(next.packageName)
             lastPlaybackState = next.playbackState
             updateMetadata(next.metadata)
             updatePlaybackState(next)
@@ -134,7 +136,7 @@ internal class RearMediaHub(
         callback?.let { old -> controller?.unregisterCallback(old) }
         callback = null
         controller = next
-        currentPackage = next?.packageName.orEmpty()
+        setCurrentPackage(next?.packageName.orEmpty())
         if (next == null) {
             clear()
             return
@@ -192,9 +194,12 @@ internal class RearMediaHub(
             ?: metadata.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
             ?: metadata.description?.iconBitmap
         val rawArtwork = extractArtworkUri(metadata)
+        val rawArtworkIsRemote = rawArtwork.startsWith("http://", ignoreCase = true) ||
+            rawArtwork.startsWith("https://", ignoreCase = true)
         val artworkNow = when {
             bitmap != null -> saveBitmap(songKey, bitmap)
-            rawArtwork.isNotBlank() -> artworkFileCache[rawArtwork] ?: rawArtwork
+            rawArtwork.isNotBlank() && !rawArtworkIsRemote ->
+                artworkFileCache[rawArtwork] ?: rawArtwork
             else -> ""
         }
         val song = Song(
@@ -227,6 +232,16 @@ internal class RearMediaHub(
         publishLivePreview()
     }
 
+    private fun buildPlainLrc(lines: List<LyricLine>): String {
+        if (lines.isEmpty()) return ""
+        return lines.joinToString("\n") { line ->
+            val total = (line.start.coerceAtLeast(0) / 1000L)
+            val mm = total / 60L
+            val ss = total % 60L
+            String.format(java.util.Locale.ROOT, "[%02d:%02d.00]%s", mm, ss, line.text)
+        }
+    }
+
     /**
      * Mirrors the real player state into the settings-page preview. The provider stores a small
      * plain snapshot; the settings preview reconstructs its own view model from it.
@@ -242,9 +257,11 @@ internal class RearMediaHub(
             playing = model.playing,
             anchorElapsedMs = SystemClock.elapsedRealtime(),
             artworkKey = song?.artwork.orEmpty(),
-            lyricsLrc = raw?.lrc.orEmpty(),
+            lyricsLrc = raw?.lrc.orEmpty().ifBlank { buildPlainLrc(model.lyrics) },
             lyricsTranslation = raw?.translation.orEmpty(),
             lyricsRoma = raw?.roma.orEmpty(),
+            packageName = currentPackage,
+            lyricsLoading = model.lyricsLoading,
         )
         RearDataClient.publishLivePreview(
             context = context,
@@ -440,6 +457,11 @@ internal class RearMediaHub(
             artist = artist,
             durationMs = durationMs,
             source = moduleConfig.lyricSource.name,
+            preferFirst = if (moduleConfig.lyricSource == RearLyricSource.AUTO) {
+                preferredLyricSourceForPackage(currentPackage)?.name.orEmpty()
+            } else {
+                ""
+            },
             bypassCache = force,
         ) { reply ->
             if (generation != lyricRequestGeneration) return@fetchLyrics
@@ -546,7 +568,7 @@ internal class RearMediaHub(
         rawLyricsCache.clear()
         lastPlaybackState = null
         currentSongKey = null
-        currentPackage = ""
+        setCurrentPackage("")
         currentTitle = ""
         currentArtist = ""
         currentDuration = 0L
@@ -558,6 +580,19 @@ internal class RearMediaHub(
         model.lyrics = emptyList()
         model.lyricsLoading = false
         publishLivePreview()
+    }
+
+    private fun preferredLyricSourceForPackage(pkg: String): RearLyricSource? = when {
+        pkg.contains("qqmusic", ignoreCase = true) -> RearLyricSource.QQ
+        pkg.contains("cloudmusic", ignoreCase = true) ||
+            pkg.contains("netease", ignoreCase = true) -> RearLyricSource.NETEASE
+        else -> null
+    }
+
+    private fun setCurrentPackage(pkg: String) {
+        if (currentPackage == pkg) return
+        currentPackage = pkg
+        onPackageChanged(pkg)
     }
 
     private fun log(message: String) {

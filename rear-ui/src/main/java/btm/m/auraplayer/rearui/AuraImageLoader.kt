@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package btm.m.auraplayer.rearui
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
@@ -18,10 +20,19 @@ internal object AuraImageLoader {
             installed = true
             runCatching {
                 SingletonImageLoader.setSafe(object : SingletonImageLoader.Factory {
-                    override fun newImageLoader(context: Context): ImageLoader =
-                        ImageLoader.Builder(context)
-                            .components { add(OkHttpNetworkFetcherFactory()) }
+                    override fun newImageLoader(context: Context): ImageLoader {
+                        val hasInternet = runCatching {
+                            context.checkSelfPermission(Manifest.permission.INTERNET) ==
+                                PackageManager.PERMISSION_GRANTED
+                        }.getOrDefault(false)
+                        return ImageLoader.Builder(context)
+                            .components {
+                                // The back-screen-center host has no INTERNET permission; letting
+                                // Coil try a network artwork URL there crashes on DNS lookup.
+                                if (hasInternet) add(OkHttpNetworkFetcherFactory())
+                            }
                             .build()
+                    }
                 })
             }
         }

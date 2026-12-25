@@ -468,11 +468,12 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
             val (built, prepared) = withContext(Dispatchers.Default) {
                 val built = lines.map { line ->
                     ensureActive()
-                    val p = paint(30f * scale, activeSpec.mainWeight, activeSpec.italicMain, activeSpec.letterSpacing)
-                    val tp = paint(17f * (if (bgScale > 0f) bgScale else .05f), activeSpec.subWeight, activeSpec.italicSub, activeSpec.letterSpacing * 0.5f)
+                    val themeFontScale = if (activeTheme == LyricTheme.TOKYO_CITYSCAPE) 0.75f else 1f
+                    val p = paint(30f * scale * themeFontScale, activeSpec.mainWeight, activeSpec.italicMain, activeSpec.letterSpacing)
+                    val tp = paint(17f * (if (bgScale > 0f) bgScale else .05f) * themeFontScale, activeSpec.subWeight, activeSpec.italicSub, activeSpec.letterSpacing * 0.5f)
                     val main = layout(line.text, p, textWidth, line.opposite)
                     val under = if (bgScale > 0f) line.under(mode)?.let { layout(it, tp, textWidth, line.opposite) } else null
-                    val bp = paint(17f * scale, activeSpec.subWeight, activeSpec.italicSub, activeSpec.letterSpacing * 0.5f)
+                    val bp = paint(17f * scale * themeFontScale, activeSpec.subWeight, activeSpec.italicSub, activeSpec.letterSpacing * 0.5f)
                     val bg = line.bg?.let { layout(it.text, bp, textWidth, line.opposite) }
                     val bgXs = line.bg?.let { b -> FloatArray(b.text.length + 1) { bg!!.getPrimaryHorizontal(it) } } ?: FloatArray(0)
                     val bgGlow = line.bg?.takeIf { it.hasWords() }?.let { LyricGlowMask.build(it, bg, bgXs, TextPaint(bp), 5f * d, LyricWordRenderer.GLOW_MIN_MS) }
@@ -730,8 +731,9 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
             // edge (and the same happens in many lyric themes). Shrink only if necessary, then
             // clamp the horizontal translation so the outermost glyph stays in bounds.
             val effectMargin = max(horizontalInsetDp * d, 4f * d)
-            val leftLimit = effectMargin
-            val rightLimit = width - effectMargin
+            val tokyoFrameInset = if (isTokyoCityWalk) 18f * unit else 0f
+            val leftLimit = effectMargin + tokyoFrameInset
+            val rightLimit = width - effectMargin - tokyoFrameInset
             val available = (rightLimit - leftLimit).coerceAtLeast(1f)
             val scaledLeft = localPivotX + (contentStartX - localPivotX) * rowScale
             val scaledRight = localPivotX + (contentEndX - localPivotX) * rowScale

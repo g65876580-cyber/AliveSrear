@@ -55,27 +55,46 @@ class RearDataProvider : ContentProvider() {
         val preferredSource = extras?.getString("source")?.let { name ->
             RearLyricSource.entries.firstOrNull { it.name == name }
         } ?: RearLyricSource.AUTO
-        val bypassCache = extras?.getBoolean("bypassCache", false) == true
-        if (!bypassCache) {
-            lyricCache.get(title, artist)?.let { cached ->
-                Log.i(TAG, "lyrics cache hit (${cached.source}) for $title")
-                return lyricBundle(cached, cached = true)
-            }
+        val preferredFirst = extras?.getString("preferFirst")?.let { name ->
+            RearLyricSource.entries.firstOrNull { it.name == name }
         }
-        val result = RearLyricSearch.search(title, artist, durationMs, preferredSource)
+        val bypassCache = extras?.getBoolean("bypassCache", false) == true
+        val cached = if (!bypassCache) lyricCache.get(title, artist) else null
+        val cacheMatchesPlayer = cached != null && (
+            preferredSource != RearLyricSource.AUTO ||
+                preferredFirst == null ||
+                sourceMatchesPreference(cached.source, preferredFirst)
+            )
+        if (cached != null && cacheMatchesPlayer) {
+            Log.i(TAG, "lyrics cache hit (${cached.source}) for $title")
+            return lyricBundle(cached, cached = true)
+        }
+        val result = RearLyricSearch.search(
+            title,
+            artist,
+            durationMs,
+            preferredSource,
+            preferredFirst,
+        )
         if (result != null) {
             lyricCache.put(title, artist, result)
             Log.i(TAG, "lyrics found by ${result.source} for $title (${result.wordMarks} word marks)")
             return lyricBundle(result, cached = false)
         }
-        if (!bypassCache) {
-            lyricCache.get(title, artist)?.let { cached ->
-                Log.i(TAG, "lyrics network failed; cache fallback (${cached.source}) for $title")
-                return lyricBundle(cached, cached = true)
-            }
+        if (cached != null) {
+            Log.i(TAG, "lyrics network failed; cache fallback (${cached.source}) for $title")
+            return lyricBundle(cached, cached = true)
         }
         return failure("no lyrics")
     }
+
+    private fun sourceMatchesPreference(source: String, preference: RearLyricSource): Boolean =
+        when (preference) {
+            RearLyricSource.QQ -> source.startsWith("qq", ignoreCase = true)
+            RearLyricSource.NETEASE -> source.contains("netease", ignoreCase = true)
+            RearLyricSource.LRCLIB -> source.contains("lrclib", ignoreCase = true)
+            RearLyricSource.AUTO -> true
+        }
 
     private fun lyricBundle(result: RearLyricSearch.Result, cached: Boolean): Bundle =
         Bundle().apply {

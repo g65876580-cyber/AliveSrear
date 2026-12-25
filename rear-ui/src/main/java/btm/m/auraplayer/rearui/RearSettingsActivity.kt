@@ -127,11 +127,15 @@ import btm.m.auraplayer.rear.REAR_LYRIC_BLUR_MAX
 import btm.m.auraplayer.rear.REAR_LYRIC_OFFSET_LIMIT_MS
 import btm.m.auraplayer.rear.REAR_UI_OFFSET_LIMIT
 import btm.m.auraplayer.rear.REAR_BATTERY_OFFSET_LIMIT
+import btm.m.auraplayer.rear.REAR_AOD_OFFSET_LIMIT
+import btm.m.auraplayer.rear.REAR_AOD_SCALE_MAX
+import btm.m.auraplayer.rear.REAR_AOD_SCALE_MIN
 import btm.m.auraplayer.rear.REAR_UI_SCALE_MAX
 import btm.m.auraplayer.rear.REAR_UI_SCALE_MIN
 import btm.m.auraplayer.rear.RearColorMode
 import btm.m.auraplayer.rear.RearLyricSpacing
 import btm.m.auraplayer.rear.RearScreenConfig
+import btm.m.auraplayer.rearui.RearAodComponent
 import btm.m.auraplayer.rear.RearScreenOffPage
 import btm.m.auraplayer.rear.RearScreenSettings
 import kotlinx.coroutines.Dispatchers
@@ -196,19 +200,20 @@ class RearSettingsActivity : ComponentActivity() {
     }
 }
 
-private enum class SettingsPage { OOBE, MAIN, AUTO_SEARCH_APPS }
+private enum class SettingsPage { OOBE, MAIN, AUTO_SEARCH_APPS, BLACKLIST_APPS }
 
 private enum class SettingsCategory(val title: String, val summary: String) {
     APPEARANCE("外观与布局", "界面主题、颜色模式、位置宽高与电量显示"),
     LYRICS("歌词", "歌词字号、行距、主题、时机与模糊"),
     PLAYBACK("播放与交互", "音量控件与左右滑动切歌"),
     PERFORMANCE("息屏与性能", "息屏显示、帧率限制与帧率信息"),
+    AOD_LAYOUT("简化息屏", "自定义简化息屏的封面、歌名和电量位置与大小"),
     SEARCH("歌词搜索与缓存", "自动搜索范围、歌词来源、缓存与重新搜索"),
     SYSTEM("系统与关于", "重启背屏服务、备份重置、更新与项目信息"),
 }
 
 private val PreferencePadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
-private val FrameRateCapOptions = listOf(0, 30, 45, 60, 90, 120)
+private val FrameRateCapOptions = listOf(0, 1, 5, 10, 15, 24, 30, 45, 60, 90, 120)
 private const val MODULE_VERSION = "0.2.0"
 private const val LYRIC_OFFSET_STEP_MS = 50
 
@@ -253,7 +258,9 @@ private fun RearSettingsScreen() {
     }
 
     BackHandler(enabled = page != SettingsPage.MAIN) {
-        if (page == SettingsPage.AUTO_SEARCH_APPS) notifySettingsChanged(context)
+        if (page == SettingsPage.AUTO_SEARCH_APPS || page == SettingsPage.BLACKLIST_APPS) {
+            notifySettingsChanged(context)
+        }
         page = SettingsPage.MAIN
     }
 
@@ -288,10 +295,22 @@ private fun RearSettingsScreen() {
                 dark = dark,
                 onBack = { (context as? Activity)?.finish() },
                 onOpenAutoSearchApps = { page = SettingsPage.AUTO_SEARCH_APPS },
+                onOpenBlacklist = { page = SettingsPage.BLACKLIST_APPS },
                 onOpenOobe = { page = SettingsPage.OOBE },
             )
 
             SettingsPage.AUTO_SEARCH_APPS -> AutoSearchAppsPage(
+                context = context,
+                moduleSettings = moduleSettings,
+                moduleConfig = moduleConfig,
+                dark = dark,
+                onBack = {
+                    notifySettingsChanged(context)
+                    page = SettingsPage.MAIN
+                },
+            )
+
+            SettingsPage.BLACKLIST_APPS -> BlacklistAppsPage(
                 context = context,
                 moduleSettings = moduleSettings,
                 moduleConfig = moduleConfig,
@@ -899,6 +918,7 @@ private fun MainSettingsPage(
     dark: Boolean,
     onBack: () -> Unit,
     onOpenAutoSearchApps: () -> Unit,
+    onOpenBlacklist: () -> Unit,
     onOpenOobe: () -> Unit,
 ) {
     fun persistRear(transform: (RearScreenConfig) -> RearScreenConfig) {
@@ -1140,6 +1160,7 @@ private fun MainSettingsPage(
     )
     val showPlayback = matchesSettingsQuery(
         query, "播放", "交互", "显示音量控件", "音量", "左右滑动切歌", "切歌",
+        "Logo", "logo", "播放器图标", "黑名单", "播放器黑名单", "系统播放器",
     )
     val showPerformance = matchesSettingsQuery(
         query, "息屏", "性能", "帧率", "简化息屏显示", "显示帧率信息", "AOD",
@@ -1158,8 +1179,13 @@ private fun MainSettingsPage(
     val showBackup = matchesSettingsQuery(
         query, "备份", "导入", "导出", "重置", "恢复默认", "配置",
     )
+    val showAodLayout = matchesSettingsQuery(
+        query, "简化息屏", "息屏布局", "封面位置", "歌名位置", "电量位置",
+        "封面大小", "歌名大小", "电量大小", "AOD",
+    )
     val anySectionVisible = showPreview || showAppearance || showLyrics || showPlayback ||
-        showPerformance || showAutoSearch || showService || showAbout || showBackup
+        showPerformance || showAodLayout || showAutoSearch || showService || showAbout ||
+        showBackup
     val searching = query.isNotBlank()
     val previewVisible = when {
         searching -> showPreview
@@ -1172,6 +1198,7 @@ private fun MainSettingsPage(
     val lyricsVisible = if (searching) showLyrics else category == SettingsCategory.LYRICS
     val playbackVisible = if (searching) showPlayback else category == SettingsCategory.PLAYBACK
     val performanceVisible = if (searching) showPerformance else category == SettingsCategory.PERFORMANCE
+    val aodLayoutVisible = if (searching) showAodLayout else category == SettingsCategory.AOD_LAYOUT
     val autoSearchVisible = if (searching) showAutoSearch else category == SettingsCategory.SEARCH
     val serviceVisible = if (searching) showService else category == SettingsCategory.SYSTEM
     val aboutVisible = if (searching) showAbout else category == SettingsCategory.SYSTEM
@@ -1245,6 +1272,18 @@ private fun MainSettingsPage(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
             if (category == null) {
+                pageItem(key = "master_switch") {
+                    SettingsCard {
+                        SettingsSwitchPreference(
+                            title = "启用 AliveSrear",
+                            summary = "关闭后实时恢复系统音乐页；重新打开后立即生效，无需重启背屏服务",
+                            checked = moduleConfig.moduleEnabled,
+                            icon = ImageVector.vectorResource(R.drawable.ic_rear_swap_horiz),
+                            accent = BadgeGreen,
+                        ) { checked -> persistModule { it.copy(moduleEnabled = checked) } }
+                    }
+                }
+
                 pageItem(key = "settings_search") {
                     SettingsSearchField(query = query, onQueryChange = { query = it })
                 }
@@ -1309,6 +1348,9 @@ private fun MainSettingsPage(
                                 showPreviewSurface = true,
                                 showBoundaryControls = false,
                                 editBoundary = moduleConfig.previewEditBoundary,
+                                onAodDrag = { component, dx, dy ->
+                                    persistRear { cfg -> cfg.withAodDrag(component, dx, dy) }
+                                },
                             )
                         }
                     }
@@ -1340,6 +1382,9 @@ private fun MainSettingsPage(
                             },
                             showPreviewSurface = false,
                             showBoundaryControls = true,
+                            onAodDrag = { component, dx, dy ->
+                                persistRear { cfg -> cfg.withAodDrag(component, dx, dy) }
+                            },
                         )
                         SettingsSwitchPreference(
                             title = "显示电量",
@@ -1416,6 +1461,8 @@ private fun MainSettingsPage(
                                             MiuixIcons.Symbol.VolumeUp.toImageVector()
                                         SettingsCategory.PERFORMANCE ->
                                             MiuixIcons.Symbol.Sleep.toImageVector()
+                                        SettingsCategory.AOD_LAYOUT ->
+                                            MiuixIcons.Symbol.Show.toImageVector()
                                         SettingsCategory.SEARCH ->
                                             MiuixIcons.Symbol.Search.toImageVector()
                                         SettingsCategory.SYSTEM ->
@@ -1426,6 +1473,7 @@ private fun MainSettingsPage(
                                         SettingsCategory.LYRICS -> BadgeBlue
                                         SettingsCategory.PLAYBACK -> BadgeRed
                                         SettingsCategory.PERFORMANCE -> BadgeIndigo
+                                        SettingsCategory.AOD_LAYOUT -> BadgeOrange
                                         SettingsCategory.SEARCH -> BadgeGreen
                                         SettingsCategory.SYSTEM -> BadgeGray
                                     },
@@ -1447,6 +1495,29 @@ private fun MainSettingsPage(
                             icon = MiuixIcons.Symbol.Theme.toImageVector(),
                             accent = BadgeBlue,
                         ) { theme -> persistRear { it.copy(theme = theme) } }
+                        if (rearConfig.theme == PlayerTheme.BLUR) {
+                            MiuixSliderPreference(
+                                value = rearConfig.controlBlurStrength * 100f,
+                                onValueChange = { raw ->
+                                    val next = (raw.roundToInt() / 100f).coerceIn(0f, 3f)
+                                    if (next != rearConfig.controlBlurStrength) {
+                                        persistRear { it.copy(controlBlurStrength = next) }
+                                    }
+                                },
+                                onValueChangeFinished = {},
+                                title = "模糊强度",
+                                summary = "仅作用于「模糊」界面主题：0% 最清晰，100% 默认，300% 最模糊",
+                                valueText = "${(rearConfig.controlBlurStrength * 100f).roundToInt()}%",
+                                valueRange = 0f..300f,
+                                startAction = {
+                                    SettingsIconBadge(
+                                        ImageVector.vectorResource(R.drawable.ic_rear_auto_awesome),
+                                        BadgeBlue,
+                                    )
+                                },
+                                insideMargin = PreferencePadding,
+                            )
+                        }
                         SettingsSwitchPreference(
                             title = "AMOLED 纯黑背景",
                             checked = rearConfig.amoledBlack,
@@ -1650,6 +1721,19 @@ private fun MainSettingsPage(
                             icon = ImageVector.vectorResource(R.drawable.ic_rear_swap_horiz),
                             accent = BadgePurple,
                         ) { checked -> persistRear { it.copy(swipeTracksHaptic = checked) } }
+                        SettingsSwitchPreference(
+                            title = "显示播放器 Logo",
+                            summary = "在封面右下角显示当前播放器的应用图标",
+                            checked = rearConfig.showPlayerLogo,
+                            icon = MiuixIcons.Symbol.Music1.toImageVector(),
+                            accent = BadgeBlue,
+                        ) { checked -> persistRear { it.copy(showPlayerLogo = checked) } }
+                        SettingsArrowPreference(
+                            title = "播放器黑名单",
+                            summary = "已选 ${moduleConfig.blacklistApps.size} 个应用；这些播放器播放时回归系统音乐页",
+                            icon = MiuixIcons.Symbol.Clear.toImageVector(),
+                            accent = BadgeRed,
+                        ) { onOpenBlacklist() }
                     }
                 }
             }
@@ -1691,6 +1775,69 @@ private fun MainSettingsPage(
                             icon = MiuixIcons.Symbol.DigitalStatistics.toImageVector(),
                             accent = BadgeGreen,
                         ) { checked -> persistRear { it.copy(showFps = checked) } }
+                    }
+                }
+            }
+
+            if (aodLayoutVisible) {
+                pageItem(key = "aod_layout") {
+                    SettingsSection("简化息屏布局") {
+                        Text(
+                            text = "把上方预览切到「息屏」后，可直接拖动封面、歌名/歌手或电量调整位置；也可以用下面的滑杆精调。",
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        )
+                        AodLayoutGroup(
+                            title = "封面",
+                            offsetX = rearConfig.aodCoverOffsetX,
+                            offsetY = rearConfig.aodCoverOffsetY,
+                            scale = rearConfig.aodCoverScale,
+                            accent = BadgeBlue,
+                            onOffsetX = { value -> persistRear { it.copy(aodCoverOffsetX = value) } },
+                            onOffsetY = { value -> persistRear { it.copy(aodCoverOffsetY = value) } },
+                            onScale = { value -> persistRear { it.copy(aodCoverScale = value) } },
+                        )
+                        AodLayoutGroup(
+                            title = "歌名/歌手",
+                            offsetX = rearConfig.aodInfoOffsetX,
+                            offsetY = rearConfig.aodInfoOffsetY,
+                            scale = rearConfig.aodInfoScale,
+                            accent = BadgePurple,
+                            onOffsetX = { value -> persistRear { it.copy(aodInfoOffsetX = value) } },
+                            onOffsetY = { value -> persistRear { it.copy(aodInfoOffsetY = value) } },
+                            onScale = { value -> persistRear { it.copy(aodInfoScale = value) } },
+                        )
+                        AodLayoutGroup(
+                            title = "电量",
+                            offsetX = rearConfig.aodBatteryOffsetX,
+                            offsetY = rearConfig.aodBatteryOffsetY,
+                            scale = rearConfig.aodBatteryScale,
+                            accent = BadgeGreen,
+                            onOffsetX = { value -> persistRear { it.copy(aodBatteryOffsetX = value) } },
+                            onOffsetY = { value -> persistRear { it.copy(aodBatteryOffsetY = value) } },
+                            onScale = { value -> persistRear { it.copy(aodBatteryScale = value) } },
+                        )
+                        SettingsArrowPreference(
+                            title = "重置简化息屏布局",
+                            summary = "恢复各组件的默认位置和大小",
+                            icon = MiuixIcons.Symbol.Reset.toImageVector(),
+                            accent = BadgeGray,
+                        ) {
+                            persistRear {
+                                it.copy(
+                                    aodCoverOffsetX = 0f,
+                                    aodCoverOffsetY = 0f,
+                                    aodCoverScale = 1f,
+                                    aodInfoOffsetX = 0f,
+                                    aodInfoOffsetY = 0f,
+                                    aodInfoScale = 1f,
+                                    aodBatteryOffsetX = 0f,
+                                    aodBatteryOffsetY = 0f,
+                                    aodBatteryScale = 1f,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -2124,6 +2271,90 @@ private fun AutoSearchAppsPage(
 }
 
 @Composable
+private fun BlacklistAppsPage(
+    context: Context,
+    moduleSettings: RearModuleSettings,
+    moduleConfig: RearModuleConfig,
+    dark: Boolean,
+    onBack: () -> Unit,
+) {
+    var apps by remember { mutableStateOf<List<AppEntry>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    val background = settingsBackground(dark)
+
+    LaunchedEffect(Unit) {
+        apps = withContext(Dispatchers.IO) { loadApps(context) }
+        loading = false
+    }
+
+    fun toggle(packageName: String) {
+        moduleSettings.update { current ->
+            val next = if (packageName in current.blacklistApps) {
+                current.blacklistApps - packageName
+            } else {
+                current.blacklistApps + packageName
+            }
+            current.copy(blacklistApps = next)
+        }
+        notifySettingsChanged(context)
+    }
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = background,
+        topBar = {
+            SmallTopAppBar(
+                title = "播放器黑名单",
+                color = background,
+                navigationIcon = { BackButton(onBack) },
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+        ) {
+            Text(
+                "勾选后，这些播放器播放时背屏会实时恢复系统音乐页；切换到其他播放器后自动恢复 AliveSrear 界面。当前已选 ${moduleConfig.blacklistApps.size} 个。",
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            if (loading) {
+                Text(
+                    "正在读取应用…",
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(apps, key = { it.packageName }) { app ->
+                        val checked = app.packageName in moduleConfig.blacklistApps
+                        SettingsCard {
+                            CheckboxPreference(
+                                title = app.label,
+                                summary = app.packageName,
+                                checked = checked,
+                                onCheckedChange = { toggle(app.packageName) },
+                                insideMargin = PreferencePadding,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun BackButton(onClick: () -> Unit) {
     IconButton(
         onClick = onClick,
@@ -2262,6 +2493,7 @@ private fun RearPreviewPanel(
     showPreviewSurface: Boolean = true,
     showBoundaryControls: Boolean = true,
     editBoundary: Boolean = true,
+    onAodDrag: ((RearAodComponent, Float, Float) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -2331,6 +2563,7 @@ private fun RearPreviewPanel(
                     mode = mode,
                     modifier = Modifier.fillMaxWidth(),
                     onModeChange = { mode = it },
+                    onAodDrag = onAodDrag,
                 )
             } else {
                 // Leaving the Activity stops the preview's sample playback and all its animation
@@ -2342,7 +2575,7 @@ private fun RearPreviewPanel(
                         .background(Color.Black),
                 )
             }
-            if (frame != null && editBoundary) {
+            if (frame != null && editBoundary && mode != RearUiPreviewMode.AOD) {
                 CropFrameOverlay(frame = frame, modifier = Modifier.matchParentSize())
                 // Crop-style editor: drag inside to move, drag an edge or corner handle to resize.
                 // It deliberately consumes touches so the sample player's buttons never act.
@@ -2828,6 +3061,122 @@ private fun ScreenOffPagePreference(
             }
         }
     }
+}
+
+private fun RearScreenConfig.withAodDrag(
+    component: RearAodComponent,
+    dx: Float,
+    dy: Float,
+): RearScreenConfig {
+    fun clampOffset(value: Float) = value.coerceIn(-REAR_AOD_OFFSET_LIMIT, REAR_AOD_OFFSET_LIMIT)
+    return when (component) {
+        RearAodComponent.COVER -> copy(
+            aodCoverOffsetX = clampOffset(aodCoverOffsetX + dx),
+            aodCoverOffsetY = clampOffset(aodCoverOffsetY + dy),
+        )
+        RearAodComponent.INFO -> copy(
+            aodInfoOffsetX = clampOffset(aodInfoOffsetX + dx),
+            aodInfoOffsetY = clampOffset(aodInfoOffsetY + dy),
+        )
+        RearAodComponent.BATTERY -> copy(
+            aodBatteryOffsetX = clampOffset(aodBatteryOffsetX + dx),
+            aodBatteryOffsetY = clampOffset(aodBatteryOffsetY + dy),
+        )
+    }
+}
+
+@Composable
+private fun AodLayoutGroup(
+    title: String,
+    offsetX: Float,
+    offsetY: Float,
+    scale: Float,
+    accent: Color,
+    onOffsetX: (Float) -> Unit,
+    onOffsetY: (Float) -> Unit,
+    onScale: (Float) -> Unit,
+) {
+    ZeroTickSliderPreference(
+        value = offsetX * 100f,
+        onValueChange = { raw -> onOffsetX((raw.roundToInt() / 100f).coerceIn(-REAR_AOD_OFFSET_LIMIT, REAR_AOD_OFFSET_LIMIT)) },
+        onValueChangeFinished = {},
+        title = "$title 水平位置",
+        summary = "正值向右、负值向左（±50%）",
+        valueText = uiOffsetPercentLabel(offsetX),
+        valueRange = (-REAR_AOD_OFFSET_LIMIT * 100f)..(REAR_AOD_OFFSET_LIMIT * 100f),
+        startAction = {
+            SettingsIconBadge(ImageVector.vectorResource(R.drawable.ic_rear_swap_horiz), accent)
+        },
+        insideMargin = PreferencePadding,
+    )
+    ZeroTickSliderPreference(
+        value = offsetY * 100f,
+        onValueChange = { raw -> onOffsetY((raw.roundToInt() / 100f).coerceIn(-REAR_AOD_OFFSET_LIMIT, REAR_AOD_OFFSET_LIMIT)) },
+        onValueChangeFinished = {},
+        title = "$title 垂直位置",
+        summary = "正值向下、负值向上（±50%）",
+        valueText = uiOffsetPercentLabel(offsetY),
+        valueRange = (-REAR_AOD_OFFSET_LIMIT * 100f)..(REAR_AOD_OFFSET_LIMIT * 100f),
+        startAction = {
+            SettingsIconBadge(ImageVector.vectorResource(R.drawable.ic_rear_line_spacing), accent)
+        },
+        insideMargin = PreferencePadding,
+    )
+    SimpleSliderPreference(
+        value = scale * 100f,
+        onValueChange = { raw -> onScale((raw.roundToInt() / 100f).coerceIn(REAR_AOD_SCALE_MIN, REAR_AOD_SCALE_MAX)) },
+        onValueChangeFinished = {},
+        title = "$title 大小",
+        summary = "50%–200%",
+        valueText = "${(scale * 100f).roundToInt()}%",
+        valueRange = (REAR_AOD_SCALE_MIN * 100f)..(REAR_AOD_SCALE_MAX * 100f),
+        startAction = {
+            SettingsIconBadge(ImageVector.vectorResource(R.drawable.ic_rear_speed), accent)
+        },
+        insideMargin = PreferencePadding,
+    )
+}
+
+@Composable
+private fun SimpleSliderPreference(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: (() -> Unit)? = null,
+    title: String,
+    summary: String,
+    valueText: String,
+    valueRange: ClosedFloatingPointRange<Float>,
+    startAction: (@Composable () -> Unit)? = null,
+    insideMargin: PaddingValues = PreferencePadding,
+) {
+    BasicComponent(
+        insideMargin = insideMargin,
+        title = title,
+        summary = summary,
+        startAction = startAction,
+        endActions = {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.CenterVertically)
+                    .weight(1f, fill = false),
+            ) {
+                Text(
+                    text = valueText,
+                    fontSize = MiuixTheme.textStyles.body2.fontSize,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                )
+            }
+        },
+        bottomAction = {
+            Slider(
+                value = value,
+                onValueChange = onValueChange,
+                modifier = Modifier.fillMaxWidth(),
+                valueRange = valueRange,
+                onValueChangeFinished = onValueChangeFinished,
+            )
+        },
+    )
 }
 
 @Composable

@@ -39,6 +39,7 @@ class AuraApplication : Application() {
     val nowPlaying = StateHolder(MutableStateFlow(NowPlayingConfig()))
     val rearScreen = StateHolder(MutableStateFlow(RearScreenConfig()))
     val moduleConfig = StateHolder(MutableStateFlow(RearModuleConfig()))
+    val mediaPackage = StateHolder(MutableStateFlow(""))
     val lyricFont = StateHolder(MutableStateFlow<Typeface?>(null))
     val effects = RearEffectsStoreStub()
 
@@ -49,6 +50,10 @@ class AuraApplication : Application() {
 
     fun applyModuleConfig(config: RearModuleConfig) {
         moduleConfig.state.value = config
+    }
+
+    fun applyMediaPackage(packageName: String) {
+        mediaPackage.state.value = packageName
     }
 
     fun applyLyricFont(typeface: Typeface?) {

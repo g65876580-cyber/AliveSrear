@@ -33,7 +33,9 @@ internal object RearUiRuntime {
         val viewModel = AuraViewModel()
         auraApp = app
         model = viewModel
-        mediaHub = RearMediaHub(context.applicationContext, viewModel).also { it.start() }
+        mediaHub = RearMediaHub(context.applicationContext, viewModel) { packageName ->
+            app.applyMediaPackage(packageName)
+        }.also { it.start() }
         settingsBridge = RearSettingsBridge(context.applicationContext, app) { config ->
             mediaHub?.updateModuleConfig(config)
         }.also { it.start() }

@@ -34,6 +34,8 @@ internal object RearDataClient {
     private val previewExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "AliveSmusicRear-preview").apply { isDaemon = true }
     }
+    @Volatile
+    private var lastPreviewArtworkSource: String = ""
     private val main = Handler(Looper.getMainLooper())
 
     data class LyricsReply(
@@ -56,6 +58,7 @@ internal object RearDataClient {
         artist: String,
         durationMs: Long,
         source: String = "AUTO",
+        preferFirst: String = "",
         bypassCache: Boolean = false,
         onResult: (LyricsReply) -> Unit,
     ) {
@@ -67,6 +70,7 @@ internal object RearDataClient {
                     putString("artist", artist)
                     putLong("durationMs", durationMs)
                     putString("source", source)
+                    if (preferFirst.isNotBlank()) putString("preferFirst", preferFirst)
                     putBoolean("bypassCache", bypassCache)
                 }
                 val result = appContext.contentResolver.call(
@@ -173,7 +177,10 @@ internal object RearDataClient {
     fun publishLivePreview(context: Context, snapshotJson: String, artworkSourceUri: String) {
         val resolver = context.contentResolver
         previewExecutor.execute {
-            val artworkBytes = previewArtworkBytes(artworkSourceUri)
+            // Artwork is large and does not change while a song keeps playing. Sending it on
+            // every 200ms tick can backlog the single preview thread and delay lyric updates.
+            val sameArtwork = artworkSourceUri == lastPreviewArtworkSource
+            val artworkBytes = if (sameArtwork) null else previewArtworkBytes(artworkSourceUri)
             runCatching {
                 val extras = Bundle().apply {
                     putString("snapshot", snapshotJson)
@@ -181,6 +188,9 @@ internal object RearDataClient {
                     if (artworkBytes != null) putByteArray("artwork", artworkBytes)
                 }
                 resolver.call(Uri.parse(PROVIDER_URI), "livePreview", null, extras)
+                if (artworkSourceUri != lastPreviewArtworkSource) {
+                    lastPreviewArtworkSource = artworkSourceUri
+                }
             }.onFailure { Log.i(TAG, "live preview publish failed: ${it.message}") }
         }
     }

@@ -6,6 +6,7 @@ import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import btm.m.auraplayer.rearui.RearOverlayController
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
@@ -24,6 +25,7 @@ internal object MusicPageInjectionHook {
 
     private class HostEntry(val host: View) {
         val hidden = HashMap<View, Int>()
+        var active: Boolean = true
     }
 
     fun install(lpparam: XC_LoadPackage.LoadPackageParam) {
@@ -80,21 +82,23 @@ internal object MusicPageInjectionHook {
             log("创建背屏界面失败: ${it.message}")
             return
         }
+        val entry = HostEntry(host)
+        hosts[manager] = entry
+        RearOverlayController.listener = { active ->
+            main.post {
+                val current = hosts[manager] ?: return@post
+                if (current === entry) setOverlayActive(manager, current, active)
+            }
+        }
         try {
             manager.addView(host, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         } catch (t: Throwable) {
             runCatching { manager.removeView(host) }
+            hosts.remove(manager)
+            RearOverlayController.listener = null
             throw t
         }
-        val entry = HostEntry(host)
-        hosts[manager] = entry
-        for (index in 0 until manager.childCount) {
-            val child = manager.getChildAt(index)
-            if (child !== host) {
-                entry.hidden.putIfAbsent(child, child.visibility)
-                child.visibility = View.INVISIBLE
-            }
-        }
+        setOverlayActive(manager, entry, true)
         manager.setOnHierarchyChangeListener(object : ViewGroup.OnHierarchyChangeListener {
             override fun onChildViewAdded(parent: View, child: View) {
                 val group = parent as? ViewGroup ?: return
@@ -107,7 +111,7 @@ internal object MusicPageInjectionHook {
                     }
                     return
                 }
-                if (child !== current.host) {
+                if (child !== current.host && current.active) {
                     current.hidden.putIfAbsent(child, child.visibility)
                     child.visibility = View.INVISIBLE
                     current.host.bringToFront()
@@ -121,6 +125,7 @@ internal object MusicPageInjectionHook {
                     group.setOnHierarchyChangeListener(null)
                     hosts.remove(group)
                     restoreHidden(group, current)
+                    RearOverlayController.listener = null
                     log("系统音乐页 overlay 已释放")
                 } else {
                     current.hidden.remove(child)
@@ -128,6 +133,23 @@ internal object MusicPageInjectionHook {
             }
         })
         log("已挂接系统音乐页 display=$displayId")
+    }
+
+    /** Live master-switch / player-blacklist support: show or hide the original MAML page. */
+    private fun setOverlayActive(manager: ViewGroup, entry: HostEntry, active: Boolean) {
+        entry.active = active
+        if (active) {
+            entry.host.bringToFront()
+            for (index in 0 until manager.childCount) {
+                val child = manager.getChildAt(index)
+                if (child !== entry.host) {
+                    entry.hidden.putIfAbsent(child, child.visibility)
+                    child.visibility = View.INVISIBLE
+                }
+            }
+        } else {
+            restoreHidden(manager, entry)
+        }
     }
 
     /** Show the original MAML children again when our host is removed by a page reload. */

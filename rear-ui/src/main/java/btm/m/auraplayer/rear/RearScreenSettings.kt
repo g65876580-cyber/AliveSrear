@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
+import kotlin.math.roundToInt
 
 /** The lyric clock can be nudged at most this far ahead of or behind playback. */
 const val REAR_LYRIC_OFFSET_LIMIT_MS = 2000
@@ -27,6 +28,9 @@ const val REAR_UI_SCALE_MIN = 0.5f
 const val REAR_UI_SCALE_MAX = 4f
 const val REAR_UI_OFFSET_LIMIT = 0.75f
 const val REAR_BATTERY_OFFSET_LIMIT = 0.5f
+const val REAR_AOD_OFFSET_LIMIT = 0.5f
+const val REAR_AOD_SCALE_MIN = 0.5f
+const val REAR_AOD_SCALE_MAX = 2f
 
 enum class RearLyricSpacing(val multiplier: Float) {
     COMPACT(0.60f),
@@ -62,6 +66,8 @@ data class RearScreenConfig(
     val showVolume: Boolean = true,
     val swipeTracks: Boolean = true,
     val swipeTracksHaptic: Boolean = true,
+    /** Show the current player's app icon at the bottom-right corner of the cover art. */
+    val showPlayerLogo: Boolean = true,
     val lyricSize: LyricSize = LyricSize.EXTRA_SMALL,
     val lyricSpacing: RearLyricSpacing = RearLyricSpacing.NORMAL,
     /**
@@ -76,6 +82,8 @@ data class RearScreenConfig(
     /** Global depth blur for non-active lyric lines; overrides each theme's built-in multiplier. */
     val lyricBlurEnabled: Boolean = true,
     val lyricBlurStrength: Float = 1f,
+    /** Background blur strength for the BLUR control-page theme: 0=clear, 1=default, 3=maximum. */
+    val controlBlurStrength: Float = 1f,
     val tokyoSceneTime: TokyoSceneTime = TokyoSceneTime.FOLLOW_SYSTEM,
     val tokyoSceneLandmark: TokyoSceneLandmark = TokyoSceneLandmark.CITY_WALK,
     /** Foreground UI viewport width as a fraction of the available safe width, clamped to 0.5..1.5. */
@@ -92,6 +100,16 @@ data class RearScreenConfig(
     val batteryOffsetX: Float = 0f,
     /** Battery indicator vertical offset as a fraction of screen height. */
     val batteryOffsetY: Float = 0f,
+    /** Simplified AOD component positions and scales. Offsets are fractions of screen size. */
+    val aodCoverOffsetX: Float = 0f,
+    val aodCoverOffsetY: Float = 0f,
+    val aodCoverScale: Float = 1f,
+    val aodInfoOffsetX: Float = 0f,
+    val aodInfoOffsetY: Float = 0f,
+    val aodInfoScale: Float = 1f,
+    val aodBatteryOffsetX: Float = 0f,
+    val aodBatteryOffsetY: Float = 0f,
+    val aodBatteryScale: Float = 1f,
 )
 
 data class RearScreenResolvedAppearance(
@@ -123,6 +141,15 @@ data class RearScreenResolvedAppearance(
         )
 }
 
+private fun controlPageBlurValue(strength: Float): Int {
+    val s = strength.coerceIn(0f, 3f)
+    return if (s <= 1f) {
+        (64f * (s - 1f)).roundToInt()
+    } else {
+        (48f * (s - 1f)).roundToInt()
+    }
+}
+
 fun RearScreenConfig.resolveAppearance(main: NowPlayingConfig): RearScreenResolvedAppearance {
     // Player theme, lyric theme, weather and Tokyo scene are always chosen on this screen's own
     // settings. Only the unexposed rendering details (blur, material mixing, cover motion, glass)
@@ -133,7 +160,7 @@ fun RearScreenConfig.resolveAppearance(main: NowPlayingConfig): RearScreenResolv
         lyricTheme = lyricTheme,
         tokyoSceneTime = tokyoSceneTime,
         tokyoSceneLandmark = tokyoSceneLandmark,
-        blur = main.blur,
+        blur = controlPageBlurValue(controlBlurStrength),
         materialBackground = main.materialBackground,
         materialColorMix = main.materialColorMix,
         coverAnimation = main.coverAnimation,
@@ -156,6 +183,7 @@ object RearScreenCodec {
         .put("showVolume", config.showVolume)
         .put("swipeTracks", config.swipeTracks)
         .put("swipeTracksHaptic", config.swipeTracksHaptic)
+        .put("showPlayerLogo", config.showPlayerLogo)
         .put("lyricSize", config.lyricSize.name)
         .put("lyricSpacing", config.lyricSpacing.name)
         .put("lyricOffsetMs", config.lyricOffsetMs.coerceIn(-REAR_LYRIC_OFFSET_LIMIT_MS, REAR_LYRIC_OFFSET_LIMIT_MS))
@@ -165,6 +193,7 @@ object RearScreenCodec {
         .put("lyricTheme", config.lyricTheme.name)
         .put("lyricBlurEnabled", config.lyricBlurEnabled)
         .put("lyricBlurStrength", config.lyricBlurStrength.coerceIn(0f, REAR_LYRIC_BLUR_MAX))
+        .put("controlBlurStrength", config.controlBlurStrength.coerceIn(0f, 3f))
         .put("tokyoSceneTime", config.tokyoSceneTime.name)
         .put("tokyoSceneLandmark", config.tokyoSceneLandmark.name)
         .put("uiWidthScale", config.uiWidthScale.coerceIn(REAR_UI_SCALE_MIN, REAR_UI_SCALE_MAX))
@@ -181,6 +210,15 @@ object RearScreenCodec {
             "batteryOffsetY",
             config.batteryOffsetY.coerceIn(-REAR_BATTERY_OFFSET_LIMIT, REAR_BATTERY_OFFSET_LIMIT),
         )
+        .put("aodCoverOffsetX", config.aodCoverOffsetX.coerceIn(-REAR_AOD_OFFSET_LIMIT, REAR_AOD_OFFSET_LIMIT))
+        .put("aodCoverOffsetY", config.aodCoverOffsetY.coerceIn(-REAR_AOD_OFFSET_LIMIT, REAR_AOD_OFFSET_LIMIT))
+        .put("aodCoverScale", config.aodCoverScale.coerceIn(REAR_AOD_SCALE_MIN, REAR_AOD_SCALE_MAX))
+        .put("aodInfoOffsetX", config.aodInfoOffsetX.coerceIn(-REAR_AOD_OFFSET_LIMIT, REAR_AOD_OFFSET_LIMIT))
+        .put("aodInfoOffsetY", config.aodInfoOffsetY.coerceIn(-REAR_AOD_OFFSET_LIMIT, REAR_AOD_OFFSET_LIMIT))
+        .put("aodInfoScale", config.aodInfoScale.coerceIn(REAR_AOD_SCALE_MIN, REAR_AOD_SCALE_MAX))
+        .put("aodBatteryOffsetX", config.aodBatteryOffsetX.coerceIn(-REAR_AOD_OFFSET_LIMIT, REAR_AOD_OFFSET_LIMIT))
+        .put("aodBatteryOffsetY", config.aodBatteryOffsetY.coerceIn(-REAR_AOD_OFFSET_LIMIT, REAR_AOD_OFFSET_LIMIT))
+        .put("aodBatteryScale", config.aodBatteryScale.coerceIn(REAR_AOD_SCALE_MIN, REAR_AOD_SCALE_MAX))
         .toString()
 
     fun decode(raw: String?): RearScreenConfig {
@@ -255,6 +293,7 @@ object RearScreenCodec {
             showVolume = json.optBoolean("showVolume", defaults.showVolume),
             swipeTracks = json.optBoolean("swipeTracks", defaults.swipeTracks),
             swipeTracksHaptic = json.optBoolean("swipeTracksHaptic", defaults.swipeTracksHaptic),
+            showPlayerLogo = json.optBoolean("showPlayerLogo", defaults.showPlayerLogo),
             lyricSize = json.optString("lyricSize").let { name ->
                 LyricSize.entries.firstOrNull { it.name == name } ?: defaults.lyricSize
             },
@@ -278,6 +317,12 @@ object RearScreenCodec {
                 0f,
                 REAR_LYRIC_BLUR_MAX,
             ),
+            controlBlurStrength = floatValue(
+                "controlBlurStrength",
+                defaults.controlBlurStrength,
+                0f,
+                3f,
+            ),
             tokyoSceneTime = json.optString("tokyoSceneTime").let { name ->
                 TokyoSceneTime.entries.firstOrNull { it.name == name } ?: defaults.tokyoSceneTime
             },
@@ -291,6 +336,15 @@ object RearScreenCodec {
             showBattery = json.optBoolean("showBattery", defaults.showBattery),
             batteryOffsetX = migratedBatteryOffsetX,
             batteryOffsetY = migratedBatteryOffsetY,
+            aodCoverOffsetX = floatValue("aodCoverOffsetX", defaults.aodCoverOffsetX, -REAR_AOD_OFFSET_LIMIT, REAR_AOD_OFFSET_LIMIT),
+            aodCoverOffsetY = floatValue("aodCoverOffsetY", defaults.aodCoverOffsetY, -REAR_AOD_OFFSET_LIMIT, REAR_AOD_OFFSET_LIMIT),
+            aodCoverScale = floatValue("aodCoverScale", defaults.aodCoverScale, REAR_AOD_SCALE_MIN, REAR_AOD_SCALE_MAX),
+            aodInfoOffsetX = floatValue("aodInfoOffsetX", defaults.aodInfoOffsetX, -REAR_AOD_OFFSET_LIMIT, REAR_AOD_OFFSET_LIMIT),
+            aodInfoOffsetY = floatValue("aodInfoOffsetY", defaults.aodInfoOffsetY, -REAR_AOD_OFFSET_LIMIT, REAR_AOD_OFFSET_LIMIT),
+            aodInfoScale = floatValue("aodInfoScale", defaults.aodInfoScale, REAR_AOD_SCALE_MIN, REAR_AOD_SCALE_MAX),
+            aodBatteryOffsetX = floatValue("aodBatteryOffsetX", defaults.aodBatteryOffsetX, -REAR_AOD_OFFSET_LIMIT, REAR_AOD_OFFSET_LIMIT),
+            aodBatteryOffsetY = floatValue("aodBatteryOffsetY", defaults.aodBatteryOffsetY, -REAR_AOD_OFFSET_LIMIT, REAR_AOD_OFFSET_LIMIT),
+            aodBatteryScale = floatValue("aodBatteryScale", defaults.aodBatteryScale, REAR_AOD_SCALE_MIN, REAR_AOD_SCALE_MAX),
         )
     }
 }

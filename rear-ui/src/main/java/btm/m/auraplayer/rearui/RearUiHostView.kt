@@ -12,6 +12,7 @@ import android.graphics.Color
 import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
@@ -19,9 +20,11 @@ import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.widget.FrameLayout
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.delay
 import android.widget.TextView
 import androidx.compose.runtime.LaunchedEffect
@@ -134,7 +137,20 @@ class RearUiHostView(
     private var mainDisplayLastOffAtMs = 0L
     private var requestedFrameRate = Float.NaN
     private var lyricsPageActive = false
+    private var overlayActiveField = true
     private var drawnFrames = 0
+    private var lastTapUpAt = 0L
+    private var lastTapUpX = 0f
+    private var lastTapUpY = 0f
+    private var tapDownAt = 0L
+    private var tapDownX = 0f
+    private var tapDownY = 0f
+    private var tapMoved = false
+    private var suppressForDoubleTap = false
+    private var ignoreDoubleTapUntil = 0L
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private val doubleTapSlop = (touchSlop * 2).coerceAtLeast(1).toFloat()
+    private val doubleTapTimeoutMs = ViewConfiguration.getDoubleTapTimeout().toLong()
     private var lastFpsFrames = 0
 
     private val fpsView = TextView(hostContext).apply {
@@ -246,19 +262,108 @@ class RearUiHostView(
         requestedFrameRate = Float.NaN
         AppFrameRateCap.set(0)
         lyricsPageActive = false
+        overlayActiveField = false
         RearGestureGate.setHostVisible(false)
         RearGestureGate.reset()
+        RearOverlayController.setActive(false)
         super.onDetachedFromWindow()
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (ev.actionMasked == MotionEvent.ACTION_DOWN && aodState.value) {
+        if (!overlayActiveField) {
+            resetTapState()
+            return false
+        }
+        val action = ev.actionMasked
+        val now = SystemClock.uptimeMillis()
+        if (action == MotionEvent.ACTION_DOWN && aodState.value) {
+            // AOD double-tap/any tap wakes the rear page as before; don't lock while waking.
             subScreenSignalAod = false
             dreamSignalAod = false
             sleepTokenAod = false
             updateAodState()
+            resetTapState()
+            ignoreDoubleTapUntil = now + 800L
+            return super.dispatchTouchEvent(ev)
+        }
+        if (now < ignoreDoubleTapUntil) {
+            resetTapState()
+            return super.dispatchTouchEvent(ev)
+        }
+        when (action) {
+            MotionEvent.ACTION_DOWN -> {
+                if (lastTapUpAt > 0L) {
+                    val elapsed = now - lastTapUpAt
+                    val dx = ev.x - lastTapUpX
+                    val dy = ev.y - lastTapUpY
+                    if (elapsed <= doubleTapTimeoutMs && dx * dx + dy * dy <= doubleTapSlop * doubleTapSlop) {
+                        resetTapState()
+                        suppressForDoubleTap = true
+                        requestScreenSleep()
+                        return true
+                    }
+                }
+                tapDownAt = now
+                tapDownX = ev.x
+                tapDownY = ev.y
+                tapMoved = false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (suppressForDoubleTap) return true
+                if (kotlin.math.abs(ev.x - tapDownX) > touchSlop ||
+                    kotlin.math.abs(ev.y - tapDownY) > touchSlop
+                ) {
+                    tapMoved = true
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                if (suppressForDoubleTap) {
+                    suppressForDoubleTap = false
+                    return true
+                }
+                if (!tapMoved && now - tapDownAt <= doubleTapTimeoutMs) {
+                    lastTapUpAt = now
+                    lastTapUpX = ev.x
+                    lastTapUpY = ev.y
+                } else {
+                    lastTapUpAt = 0L
+                }
+            }
+            MotionEvent.ACTION_CANCEL -> resetTapState()
         }
         return super.dispatchTouchEvent(ev)
+    }
+
+    private fun resetTapState() {
+        lastTapUpAt = 0L
+        tapMoved = false
+        suppressForDoubleTap = false
+    }
+
+    private fun requestScreenSleep() {
+        Thread {
+            // Mirrors the system back-screen double-tap-to-sleep implementation:
+            // PowerManager.goToSleep(displayId = 1, uptimeMillis, 0, 0) turns off only the
+            // rear display, leaving the main display untouched.
+            val displayId = if (targetDisplayId > 0) targetDisplayId else 1
+            val slept = runCatching {
+                val power = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                    ?: return@runCatching false
+                val method = power.javaClass.getDeclaredMethod(
+                    "goToSleep",
+                    Int::class.javaPrimitiveType,
+                    Long::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType,
+                )
+                method.isAccessible = true
+                method.invoke(power, displayId, SystemClock.uptimeMillis(), 0, 0)
+                true
+            }.onFailure {
+                Log.i(AOD_TAG, "rear display goToSleep failed: ${it.message}")
+            }.getOrDefault(false)
+            Log.i(AOD_TAG, "double-tap rear-display sleep requested (display=$displayId system=$slept)")
+        }.start()
     }
 
     override fun onVisibilityAggregated(isVisible: Boolean) {
@@ -353,12 +458,30 @@ class RearUiHostView(
         composeView.setViewTreeSavedStateRegistryOwner(owner)
         composeView.setContent {
             val rearConfig by auraApp.rearScreen.state.collectAsState()
+            val moduleConfig by auraApp.moduleConfig.state.collectAsState()
+            val mediaPackage by auraApp.mediaPackage.state.collectAsState()
             // This is the back-screen AOD state only. A dark main display must not trigger
             // the AOD frame cap when the back screen is still awake.
             val physicalAod = aodState.value
             val effectiveAod =
                 physicalAod && rearConfig.screenOffPage == RearScreenOffPage.SIMPLIFIED
+            val blacklisted = mediaPackage.isNotBlank() &&
+                moduleConfig.blacklistApps.contains(mediaPackage)
+            val overlayActive = moduleConfig.moduleEnabled && !blacklisted
+            overlayActiveField = overlayActive
+            composeView.alpha = if (overlayActive) 1f else 0f
+            setBackgroundColor(if (overlayActive) Color.BLACK else Color.TRANSPARENT)
+            LaunchedEffect(overlayActive) {
+                RearOverlayController.setActive(overlayActive)
+                if (!overlayActive) {
+                    RearGestureGate.reset()
+                    AppFrameRateCap.set(0)
+                    fpsView.visibility = View.GONE
+                    requestedFrameRate = Float.NaN
+                }
+            }
             LaunchedEffect(
+                overlayActive,
                 rearConfig.screenOffPage,
                 rearConfig.aodFrameRateCap,
                 rearConfig.screenOnFrameRateCap,
@@ -368,6 +491,12 @@ class RearUiHostView(
                 // Never force the back panel awake. Screen sleep/AOD is left to the host;
                 // the simplified UI switch only changes what is rendered while the host is in AOD.
                 keepScreenOn = false
+                if (!overlayActive) {
+                    fpsView.visibility = View.GONE
+                    AppFrameRateCap.set(0)
+                    requestedFrameRate = Float.NaN
+                    return@LaunchedEffect
+                }
                 fpsView.visibility = if (rearConfig.showFps) View.VISIBLE else View.GONE
                 val cap = if (physicalAod) {
                     rearConfig.aodFrameRateCap
@@ -386,16 +515,18 @@ class RearUiHostView(
                     AppFrameRateCap.set(cap)
                 }
             }
-            RearUiContent(
-                model = model,
-                isAodMode = effectiveAod,
-                isScreenOff = physicalAod,
-                onExit = onExit,
-                onLyricsPageChanged = {
-                    lyricsPageActive = it
-                    Log.i(AOD_TAG, "lyricsPageActive=$it")
-                },
-            )
+            if (overlayActive) {
+                RearUiContent(
+                    model = model,
+                    isAodMode = effectiveAod,
+                    isScreenOff = physicalAod,
+                    onExit = onExit,
+                    onLyricsPageChanged = {
+                        lyricsPageActive = it
+                        Log.i(AOD_TAG, "lyricsPageActive=$it")
+                    },
+                )
+            }
         }
         addView(
             composeView,

@@ -20,6 +20,8 @@ data class RearLivePreviewSnapshot(
     val lyricsLrc: String = "",
     val lyricsTranslation: String = "",
     val lyricsRoma: String = "",
+    val packageName: String = "",
+    val lyricsLoading: Boolean = false,
 ) {
     val isLive: Boolean get() = title.isNotBlank()
 }
@@ -36,6 +38,8 @@ object RearLivePreviewCodec {
         .put("lyricsLrc", snapshot.lyricsLrc)
         .put("lyricsTranslation", snapshot.lyricsTranslation)
         .put("lyricsRoma", snapshot.lyricsRoma)
+        .put("packageName", snapshot.packageName)
+        .put("lyricsLoading", snapshot.lyricsLoading)
         .toString()
 
     fun decode(raw: String?): RearLivePreviewSnapshot? {
@@ -54,6 +58,8 @@ object RearLivePreviewCodec {
                 lyricsLrc = json.optString("lyricsLrc"),
                 lyricsTranslation = json.optString("lyricsTranslation"),
                 lyricsRoma = json.optString("lyricsRoma"),
+                packageName = json.optString("packageName"),
+                lyricsLoading = json.optBoolean("lyricsLoading", false),
             )
         }.getOrNull()
     }

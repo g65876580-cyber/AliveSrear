@@ -58,6 +58,8 @@ import kotlin.math.roundToInt
 
 internal enum class RearUiPreviewMode { CONTROL, LYRICS, AOD }
 
+enum class RearAodComponent { COVER, INFO, BATTERY }
+
 /** Forces the shared player composable into a preview state without touching host state. */
 internal val LocalRearUiPreviewMode = compositionLocalOf<RearUiPreviewMode?> { null }
 internal val LocalRearUiPreviewModeChange = compositionLocalOf<((RearUiPreviewMode) -> Unit)?> { null }
@@ -77,6 +79,7 @@ private data class PreviewSampleTrack(
     val durationMs: Long,
     val coverRes: Int,
     val audioRes: Int,
+    val lyricRes: Int,
 )
 
 private val PreviewSampleTracks = listOf(
@@ -86,6 +89,7 @@ private val PreviewSampleTracks = listOf(
         durationMs = 290_279L,
         coverRes = R.drawable.sample_harubou,
         audioRes = R.raw.sample_harubou,
+        lyricRes = R.raw.sample_harubou_lyrics,
     ),
     PreviewSampleTrack(
         title = "アルジャーノン",
@@ -93,6 +97,7 @@ private val PreviewSampleTracks = listOf(
         durationMs = 254_139L,
         coverRes = R.drawable.sample_argernon,
         audioRes = R.raw.sample_argernon,
+        lyricRes = R.raw.sample_argernon_lyrics,
     ),
     PreviewSampleTrack(
         title = "パレード",
@@ -100,6 +105,7 @@ private val PreviewSampleTracks = listOf(
         durationMs = 299_793L,
         coverRes = R.drawable.sample_parade,
         audioRes = R.raw.sample_parade,
+        lyricRes = R.raw.sample_parade_lyrics,
     ),
 )
 
@@ -116,6 +122,7 @@ internal fun RearUiPreview(
     mode: RearUiPreviewMode,
     modifier: Modifier = Modifier,
     onModeChange: ((RearUiPreviewMode) -> Unit)? = null,
+    onAodDrag: ((RearAodComponent, Float, Float) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val metrics = remember(context) { RearPreviewMetricsResolver.resolve(context) }
@@ -123,7 +130,6 @@ internal fun RearUiPreview(
         AuraApplication().apply { attachHost(context.applicationContext) }
     }
     val model = remember(context) { previewModel(context) }
-    val sampleLyrics = remember(context) { previewLyrics() }
     val liveStore = remember(context) { RearLivePreviewStore(context) }
     var liveSnapshot by remember { mutableStateOf(liveStore.current()) }
     var sampleTrackIndex by remember { mutableIntStateOf(0) }
@@ -133,7 +139,7 @@ internal fun RearUiPreview(
         onDispose { dispose() }
     }
     val liveNow by rememberUpdatedState(liveSnapshot?.isLive == true)
-    DisposableEffect(model, context, sampleLyrics) {
+    DisposableEffect(model, context) {
         model.onPlayPause = {
             val next = !model.playing
             model.playing = next
@@ -145,14 +151,14 @@ internal fun RearUiPreview(
         model.onNext = {
             if (!liveNow) {
                 sampleTrackIndex = (sampleTrackIndex + 1) % PreviewSampleTracks.size
-                applySampleTrack(model, context, sampleLyrics, sampleTrackIndex)
+                applySampleTrack(model, context, sampleTrackIndex)
             }
         }
         model.onPrevious = {
             if (!liveNow) {
                 sampleTrackIndex = (sampleTrackIndex - 1 + PreviewSampleTracks.size) %
                     PreviewSampleTracks.size
-                applySampleTrack(model, context, sampleLyrics, sampleTrackIndex)
+                applySampleTrack(model, context, sampleTrackIndex)
             }
         }
         onDispose {
@@ -166,7 +172,8 @@ internal fun RearUiPreview(
         val snapshot = liveSnapshot
         if (snapshot == null || !snapshot.isLive) {
             sampleTrackIndex = 0
-            applySampleTrack(model, context, sampleLyrics, 0, initial = true)
+            previewApp.mediaPackage.state.value = ""
+            applySampleTrack(model, context, 0, initial = true)
             return@LaunchedEffect
         }
         val lyrics = runCatching {
@@ -176,6 +183,7 @@ internal fun RearUiPreview(
                 snapshot.lyricsRoma.takeIf { it.isNotBlank() },
             )
         }.getOrNull().orEmpty()
+        previewApp.mediaPackage.state.value = snapshot.packageName
         val songChanged = model.current?.title != snapshot.title || model.current?.artist != snapshot.artist
         model.current = Song(
             id = "${snapshot.title}|${snapshot.artist}".hashCode().toLong(),
@@ -187,7 +195,7 @@ internal fun RearUiPreview(
         model.playing = snapshot.playing
         model.playbackRequested = snapshot.playing
         model.lyrics = lyrics
-        model.lyricsLoading = false
+        model.lyricsLoading = snapshot.lyricsLoading && lyrics.isEmpty()
         if (songChanged) model.history = RearHistory(model.history.revision + 1)
         fun anchoredPosition(): Long {
             val elapsed = (SystemClock.elapsedRealtime() - snapshot.anchorElapsedMs).coerceAtLeast(0L)
@@ -240,6 +248,7 @@ internal fun RearUiPreview(
                             model = model,
                             isAodMode = mode == RearUiPreviewMode.AOD,
                             isScreenOff = false,
+                            onAodDrag = if (mode == RearUiPreviewMode.AOD) onAodDrag else null,
                         )
                         if (metrics.hasCutout) {
                             CameraCutoutOverlay(metrics)
@@ -316,18 +325,23 @@ private class PreviewApplicationContext(
 
 private fun previewModel(context: Context): AuraViewModel {
     return AuraViewModel().apply {
-        applySampleTrack(this, context, previewLyrics(), 0, initial = true)
+        applySampleTrack(this, context, 0, initial = true)
     }
 }
 
 private fun applySampleTrack(
     model: AuraViewModel,
     context: Context,
-    lyrics: List<LyricLine>,
     trackIndex: Int,
     initial: Boolean = false,
 ) {
     val track = PreviewSampleTracks[trackIndex]
+    val lyrics = runCatching {
+        val raw = context.resources.openRawResource(track.lyricRes)
+            .bufferedReader(Charsets.UTF_8)
+            .use { it.readText() }
+        LyricParse.parse(raw)
+    }.getOrNull().orEmpty()
     val artwork = "android.resource://${context.packageName}/${track.coverRes}"
     model.current = Song(
         id = (trackIndex + 1).toLong(),
@@ -346,38 +360,6 @@ private fun applySampleTrack(
     model.lyrics = lyrics
     model.lyricsLoading = false
     model.history = RearHistory(model.history.revision + 1)
-}
-
-private fun previewLyrics(): List<LyricLine> {
-    val lines = PreviewSampleTitles.mapIndexed { index, text ->
-        val start = index * 3_000
-        val end = start + 3_000
-        val translations = listOf(
-            "The back screen you love, now in your pocket.",
-            "Every song gets its own colour.",
-            "Lyrics light up, word by word.",
-            "This time, the back screen can be this beautiful too.",
-        )
-        previewWordTimedLine(text, translations[index], start, end)
-    }
-    return lines
-}
-
-private fun previewWordTimedLine(
-    text: String,
-    translation: String,
-    startMs: Int,
-    endMs: Int,
-): LyricLine {
-    val charCount = text.length.coerceAtLeast(1)
-    val charEnd = IntArray(charCount) { it + 1 }
-    val sylStart = IntArray(charCount) { idx ->
-        startMs + ((endMs - startMs).toLong() * idx / charCount).toInt()
-    }
-    val sylEnd = IntArray(charCount) { idx ->
-        startMs + ((endMs - startMs).toLong() * (idx + 1) / charCount).toInt()
-    }
-    return LyricLine(text, translation, startMs, endMs, false, sylStart, sylEnd, charEnd)
 }
 
 internal data class RearPreviewMetrics(

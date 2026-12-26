@@ -31,7 +31,10 @@ data class RearModuleConfig(
 )
 
 object RearModuleConfigCodec {
+    private const val SCHEMA_VERSION = 2
+
     fun encode(config: RearModuleConfig): String = JSONObject()
+        .put("schemaVersion", SCHEMA_VERSION)
         .put("moduleEnabled", config.moduleEnabled)
         .put("blacklistApps", JSONArray(config.blacklistApps.sorted()))
         .put("autoSearchOnlySelected", config.autoSearchOnlySelected)

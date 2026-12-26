@@ -3,6 +3,7 @@ package btm.m.alivesmusic.rearhook
 
 import android.app.Application
 import android.content.Context
+import android.os.PowerManager
 import de.robv.android.xposed.IXposedHookLoadPackage
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
@@ -13,7 +14,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 class RearHookEntry : IXposedHookLoadPackage {
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         if (lpparam.packageName != SmartAssistantWhitelistHook.TARGET_PACKAGE) return
-        reportHookLoadedWhenAttached(lpparam)
         try {
             MusicPageInjectionHook.install(lpparam)
         } catch (t: Throwable) {
@@ -38,6 +38,7 @@ class RearHookEntry : IXposedHookLoadPackage {
             XposedBridge.log("${SmartAssistantWhitelistHook.TAG} 手势优先 hook 安装失败: ${t.message}")
             XposedBridge.log(t)
         }
+        reportHookLoadedWhenAttached(lpparam)
     }
 
     /**
@@ -78,7 +79,21 @@ class RearHookEntry : IXposedHookLoadPackage {
     private fun reportHostLoadedOnce(context: Context) {
         if (!hostLoadedReported.compareAndSet(false, true)) return
         XposedBridge.log("${SmartAssistantWhitelistHook.TAG} hook 已加载，上报生效状态")
-        RearDataClient.reportHostLoaded(context)
+        val doubleTapSleepAvailable = runCatching {
+            PowerManager::class.java.getDeclaredMethod(
+                "goToSleep",
+                Int::class.javaPrimitiveType,
+                Long::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+            )
+        }.isSuccess
+        RearDataClient.reportHostLoaded(
+            context = context,
+            gestureHookInstalled = SubScreenGestureHook.gestureManagerInstalled,
+            homeOverlayHookInstalled = SubScreenGestureHook.homeOverlayGuardInstalled,
+            doubleTapSleepAvailable = doubleTapSleepAvailable,
+        )
     }
 
     companion object {

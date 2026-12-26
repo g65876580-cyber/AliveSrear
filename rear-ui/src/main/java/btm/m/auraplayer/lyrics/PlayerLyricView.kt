@@ -17,6 +17,7 @@ import android.view.MotionEvent
 import android.view.View
 import btm.m.auraplayer.playback.LyricTheme
 import btm.m.auraplayer.playback.TokyoSceneLandmark
+import btm.m.auraplayer.rearui.RearGestureGate
 import btm.m.auraplayer.ui.player.CityWalkBillboardStyle
 import btm.m.auraplayer.ui.player.LyricPvEffect
 import btm.m.auraplayer.ui.player.lyricThemeSpec
@@ -1052,8 +1053,16 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
                                 manualUntil = now + action.delayMs + 500L
                             }
                             pendingSeekRunnable?.let { longPressHandler.removeCallbacks(it) }
+                            val sleepGeneration = RearGestureGate.currentDoubleTapSleepGeneration()
                             val runnable = Runnable {
                                 pendingSeekRunnable = null
+                                // A host-level double-tap-to-sleep cancels the pending lyric seek
+                                // from the first tap; the second tap should only put the rear
+                                // display to sleep.
+                                if (RearGestureGate.currentDoubleTapSleepGeneration() != sleepGeneration) {
+                                    cancelPendingSeek()
+                                    return@Runnable
+                                }
                                 val resolved = tapSeekGuard.consumeScheduled(action.generation) ?: return@Runnable
                                 onSeek(resolved)
                                 manual = 0f
@@ -1090,6 +1099,7 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
             }
             MotionEvent.ACTION_CANCEL -> {
                 longPressHandler.removeCallbacks(longPressAction); longPressTriggered = false; longPressRow = -1
+                cancelPendingSeek()
                 tapSeekGuard.onTouchDragOrCancel()
                 if (dragging) manualUntil = SystemClock.uptimeMillis() + 3000
                 dragging = false; invalidate(); parent?.requestDisallowInterceptTouchEvent(false); return true

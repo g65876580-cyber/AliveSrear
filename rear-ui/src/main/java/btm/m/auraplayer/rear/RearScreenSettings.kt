@@ -169,7 +169,10 @@ fun RearScreenConfig.resolveAppearance(main: NowPlayingConfig): RearScreenResolv
 }
 
 object RearScreenCodec {
+    private const val SCHEMA_VERSION = 2
+
     fun encode(config: RearScreenConfig): String = JSONObject()
+        .put("schemaVersion", SCHEMA_VERSION)
         .put("theme", config.theme.name)
         .put("colorMode", config.colorMode.name)
         .put("amoledBlack", config.amoledBlack)

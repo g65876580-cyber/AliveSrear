@@ -15,7 +15,7 @@ data class RearSettingsBackup(
 /** JSON backup of user settings only: no font binary, lyric cache or signing material. */
 object RearSettingsBackupCodec {
     private const val APP_ID = "AliveSrear"
-    private const val SCHEMA = 1
+    private const val SCHEMA = 2
 
     fun encode(rearConfig: RearScreenConfig, moduleConfig: RearModuleConfig): String {
         // The font file is intentionally not exported; never restore a dangling font revision.

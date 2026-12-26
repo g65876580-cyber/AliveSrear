@@ -96,17 +96,27 @@ internal object RearDataClient {
     }
 
     /** Tells the module app that the module code is loaded in the back-screen host process. */
-    fun reportHostLoaded(context: Context) {
+    fun reportHostLoaded(
+        context: Context,
+        gestureHookInstalled: Boolean = false,
+        homeOverlayHookInstalled: Boolean = false,
+        doubleTapSleepAvailable: Boolean = false,
+    ) {
         // Application.attach is earlier than Application.onCreate, so applicationContext can
         // still be null there. Use the freshly attached Application's own resolver instead.
         val resolver = context.contentResolver
         statusExecutor.execute {
             runCatching {
+                val extras = Bundle().apply {
+                    putBoolean("gestureHook", gestureHookInstalled)
+                    putBoolean("homeOverlayHook", homeOverlayHookInstalled)
+                    putBoolean("doubleTapSleep", doubleTapSleepAvailable)
+                }
                 resolver.call(
                     Uri.parse(PROVIDER_URI),
                     "hostLoaded",
                     null,
-                    null,
+                    extras,
                 )
             }.onFailure { Log.i(TAG, "host loaded report failed: ${it.message}") }
         }

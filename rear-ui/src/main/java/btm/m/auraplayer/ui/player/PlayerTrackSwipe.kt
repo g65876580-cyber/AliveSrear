@@ -2,7 +2,7 @@
 package btm.m.auraplayer.ui.player
 
 import android.util.Log
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -24,8 +24,13 @@ import kotlin.math.sign
 internal class TrackSwipeState(
     val thresholdPx: Float,
     val maxOffsetPx: Float,
+    val verticalThresholdPx: Float,
+    val verticalMaxOffsetPx: Float,
 ) {
     var offsetX by mutableFloatStateOf(0f)
+        internal set
+
+    var offsetY by mutableFloatStateOf(0f)
         internal set
 
     var dragging by mutableStateOf(false)
@@ -35,6 +40,14 @@ internal class TrackSwipeState(
 
     val progress: Float
         get() = (abs(offsetX) / thresholdPx).coerceIn(0f, 1f)
+
+    /** Upward drag progress: 1 means the title has been dragged past the lyrics threshold. */
+    val verticalProgress: Float
+        get() = (-offsetY / verticalThresholdPx).coerceIn(0f, 1f)
+
+    /** Downward drag progress on the lyrics page: 1 means past the return-to-control threshold. */
+    val verticalDownProgress: Float
+        get() = (offsetY / verticalThresholdPx).coerceIn(0f, 1f)
 
     /** 1 = dragging left (next track), -1 = dragging right (previous track), 0 = neutral. */
     val direction: Int
@@ -47,6 +60,12 @@ internal class TrackSwipeState(
     val pastThreshold: Boolean
         get() = abs(offsetX) >= thresholdPx
 
+    val pastVerticalThreshold: Boolean
+        get() = offsetY <= -verticalThresholdPx
+
+    val pastVerticalDownThreshold: Boolean
+        get() = offsetY >= verticalThresholdPx
+
     internal fun resisted(rawDelta: Float): Float {
         val magnitude = abs(rawDelta)
         val resisted = if (magnitude <= thresholdPx) {
@@ -55,6 +74,16 @@ internal class TrackSwipeState(
             thresholdPx + (magnitude - thresholdPx) * 0.35f
         }
         return resisted.coerceAtMost(maxOffsetPx) * sign(rawDelta)
+    }
+
+    internal fun resistedVertical(rawDelta: Float): Float {
+        val magnitude = abs(rawDelta)
+        val resisted = if (magnitude <= verticalThresholdPx) {
+            magnitude
+        } else {
+            verticalThresholdPx + (magnitude - verticalThresholdPx) * 0.35f
+        }
+        return resisted.coerceAtMost(verticalMaxOffsetPx) * sign(rawDelta)
     }
 }
 
@@ -65,6 +94,8 @@ internal fun rememberTrackSwipeState(): TrackSwipeState {
         TrackSwipeState(
             thresholdPx = with(density) { 36.dp.toPx() },
             maxOffsetPx = with(density) { 96.dp.toPx() },
+            verticalThresholdPx = with(density) { 44.dp.toPx() },
+            verticalMaxOffsetPx = with(density) { 128.dp.toPx() },
         )
     }
 }
@@ -73,11 +104,18 @@ internal fun rememberTrackSwipeState(): TrackSwipeState {
 internal fun Modifier.playerTrackSwipe(
     enabled: Boolean,
     state: TrackSwipeState,
+    lyricsMode: Boolean,
     next: () -> Unit,
     previous: () -> Unit,
+    onVerticalDragStart: (up: Boolean) -> Unit,
+    onVerticalDragProgress: (up: Boolean, progress: Float) -> Unit,
+    onVerticalDragEnd: (up: Boolean, commit: Boolean) -> Unit,
 ): Modifier {
     val onNext by rememberUpdatedState(next)
     val onPrevious by rememberUpdatedState(previous)
+    val onVerticalStart by rememberUpdatedState(onVerticalDragStart)
+    val onVerticalProgress by rememberUpdatedState(onVerticalDragProgress)
+    val onVerticalEnd by rememberUpdatedState(onVerticalDragEnd)
     val claimModifier = if (enabled) {
         Modifier.claimHorizontalSystemGesture(state)
     } else {
@@ -85,32 +123,81 @@ internal fun Modifier.playerTrackSwipe(
     }
     return claimModifier.pointerInput(enabled, state) {
         if (!enabled) return@pointerInput
-        var rawDelta = 0f
-        detectHorizontalDragGestures(
+        var rawX = 0f
+        var rawY = 0f
+        var verticalDragStarted = false
+        var verticalUp = false
+        detectDragGestures(
             onDragStart = {
-                rawDelta = state.offsetX
+                rawX = state.offsetX
+                rawY = state.offsetY
+                verticalDragStarted = false
+                verticalUp = false
                 state.dragging = true
-                Log.i("[AliveSmusicRear]", "trackSwipe start offset=${state.offsetX}")
+                Log.i("[AliveSmusicRear]", "trackSwipe start offsetX=${state.offsetX} offsetY=${state.offsetY}")
             },
             onDragCancel = {
+                if (verticalDragStarted) {
+                    onVerticalEnd(verticalUp, false)
+                    verticalDragStarted = false
+                }
                 state.dragging = false
                 state.releaseTick++
             },
             onDragEnd = {
-                val finalOffset = state.offsetX
-                Log.i("[AliveSmusicRear]", "trackSwipe end offset=$finalOffset")
+                val finalX = state.offsetX
+                val finalY = state.offsetY
+                Log.i("[AliveSmusicRear]", "trackSwipe end x=$finalX y=$finalY")
                 state.dragging = false
                 state.releaseTick++
-                if (finalOffset <= -state.thresholdPx) {
-                    onNext()
-                } else if (finalOffset >= state.thresholdPx) {
-                    onPrevious()
+                var verticalCommitted = false
+                if (verticalDragStarted) {
+                    val commit = if (verticalUp) {
+                        finalY <= -state.verticalThresholdPx
+                    } else {
+                        finalY >= state.verticalThresholdPx
+                    }
+                    if (commit) {
+                        onVerticalEnd(verticalUp, true)
+                        verticalCommitted = true
+                    } else {
+                        onVerticalEnd(verticalUp, false)
+                    }
+                    verticalDragStarted = false
+                }
+                if (!verticalCommitted) {
+                    if (finalX <= -state.thresholdPx) {
+                        onNext()
+                    } else if (finalX >= state.thresholdPx) {
+                        onPrevious()
+                    }
                 }
             },
         ) { change, amount ->
             change.consume()
-            rawDelta += amount
-            state.offsetX = state.resisted(rawDelta)
+            rawX += amount.x
+            rawY += amount.y
+            // Both axes follow the finger at the same time, with rubber-band resistance.
+            state.offsetX = state.resisted(rawX)
+            // Only the direction that has a meaning on the current page is allowed:
+            // up on control enters lyrics; down on lyrics returns to control.
+            val verticalAllowed = if (lyricsMode) rawY > 0f else rawY < 0f
+            if (verticalAllowed) {
+                state.offsetY = state.resistedVertical(rawY)
+                if (!verticalDragStarted) {
+                    verticalDragStarted = true
+                    verticalUp = rawY < 0f
+                    onVerticalStart(verticalUp)
+                }
+                onVerticalProgress(
+                    verticalUp,
+                    if (verticalUp) state.verticalProgress else state.verticalDownProgress,
+                )
+            } else {
+                // Swiping the wrong vertical direction on this page is ignored so the
+                // lyrics transition cannot be triggered twice in a row.
+                state.offsetY = 0f
+            }
         }
     }
 }

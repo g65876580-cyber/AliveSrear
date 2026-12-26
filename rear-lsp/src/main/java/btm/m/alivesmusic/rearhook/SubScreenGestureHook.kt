@@ -20,7 +20,17 @@ internal object SubScreenGestureHook {
     private const val TAG = "[AliveSmusicRear]"
     private var homeOverlayAllowGesture = false
 
+    @Volatile
+    var gestureManagerInstalled: Boolean = false
+        private set
+
+    @Volatile
+    var homeOverlayGuardInstalled: Boolean = false
+        private set
+
     fun install(lpparam: XC_LoadPackage.LoadPackageParam) {
+        gestureManagerInstalled = false
+        homeOverlayGuardInstalled = false
         val gestureClass = findGestureManagerClass(lpparam.classLoader) ?: run {
             log("未找到系统手势管理器，跳过歌词页手势 hook")
             return
@@ -34,19 +44,25 @@ internal object SubScreenGestureHook {
             log("系统手势管理器缺少 a(MotionEvent) 方法: ${gestureClass.name}")
             return
         }
-        XposedBridge.hookMethod(method, object : XC_MethodHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) {
-                val event = param.args.getOrNull(0) as? MotionEvent ?: return
-                if (RearGestureGate.shouldSuppressSystemGesture(event)) {
-                    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                        log("歌词页接管触摸")
-                    }
-                    param.result = false
+        runCatching {
+            XposedBridge.hookMethod(method, object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    runCatching {
+                        val event = param.args.getOrNull(0) as? MotionEvent ?: return
+                        if (RearGestureGate.shouldSuppressSystemGesture(event)) {
+                            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                                log("歌词页接管触摸")
+                            }
+                            param.result = false
+                        }
+                    }.onFailure { log("歌词页手势 hook 异常: ${it.message}") }
                 }
-            }
-        })
-        log("已安装歌词页手势优先 hook: ${gestureClass.name}#${method.name}")
-        installHomeOverlayGuard(lpparam.classLoader)
+            })
+            gestureManagerInstalled = true
+            log("已安装歌词页手势优先 hook: ${gestureClass.name}#${method.name}")
+        }.onFailure { log("歌词页手势 hook 安装失败: ${it.message}") }
+        runCatching { installHomeOverlayGuard(lpparam.classLoader) }
+            .onFailure { log("歌词页底部手势保护安装失败: ${it.message}") }
     }
 
     private fun installHomeOverlayGuard(classLoader: ClassLoader) {
@@ -62,42 +78,47 @@ internal object SubScreenGestureHook {
             log("系统底部手势监听器缺少 onTouch 方法")
             return
         }
-        XposedBridge.hookMethod(onTouch, object : XC_MethodHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) {
-                val listener = param.thisObject ?: return
-                val overlayId = runCatching {
-                    XposedHelpers.getIntField(listener, "a")
-                }.getOrDefault(-1)
-                // Y1.b id 1 is the bottom SubScreenGestureHome overlay.
-                if (overlayId != 1) return
-                if (!RearGestureGate.isLyricsPageActiveForSystemOverlay()) {
-                    homeOverlayAllowGesture = true
-                    return
+        runCatching {
+            XposedBridge.hookMethod(onTouch, object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    runCatching {
+                        val listener = param.thisObject ?: return
+                        val overlayId = runCatching {
+                            XposedHelpers.getIntField(listener, "a")
+                        }.getOrDefault(-1)
+                        // Y1.b id 1 is the bottom SubScreenGestureHome overlay.
+                        if (overlayId != 1) return
+                        if (!RearGestureGate.isLyricsPageActiveForSystemOverlay()) {
+                            homeOverlayAllowGesture = true
+                            return
+                        }
+                        val view = param.args.getOrNull(0) as? View
+                        val event = param.args.getOrNull(1) as? MotionEvent ?: return
+                        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                            val density = view?.resources?.displayMetrics?.density ?: 1f
+                            val rootHeight = view?.rootView?.height ?: 0
+                            // Keep a small deliberate bottom-edge strip for dismissing the card, but ignore
+                            // accidental upward swipes that start mid-way through the lyric area.
+                            homeOverlayAllowGesture =
+                                rootHeight > 0 && event.rawY >= rootHeight - 40f * density
+                        }
+                        if (event.actionMasked == MotionEvent.ACTION_UP ||
+                            event.actionMasked == MotionEvent.ACTION_CANCEL
+                        ) {
+                            val allowed = homeOverlayAllowGesture
+                            homeOverlayAllowGesture = false
+                            if (!allowed) param.result = false
+                            return
+                        }
+                        if (!homeOverlayAllowGesture) {
+                            param.result = false
+                        }
+                    }.onFailure { log("歌词页底部手势 hook 异常: ${it.message}") }
                 }
-                val view = param.args.getOrNull(0) as? View
-                val event = param.args.getOrNull(1) as? MotionEvent ?: return
-                if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                    val density = view?.resources?.displayMetrics?.density ?: 1f
-                    val rootHeight = view?.rootView?.height ?: 0
-                    // Keep a small deliberate bottom-edge strip for dismissing the card, but ignore
-                    // accidental upward swipes that start mid-way through the lyric area.
-                    homeOverlayAllowGesture =
-                        rootHeight > 0 && event.rawY >= rootHeight - 40f * density
-                }
-                if (event.actionMasked == MotionEvent.ACTION_UP ||
-                    event.actionMasked == MotionEvent.ACTION_CANCEL
-                ) {
-                    val allowed = homeOverlayAllowGesture
-                    homeOverlayAllowGesture = false
-                    if (!allowed) param.result = false
-                    return
-                }
-                if (!homeOverlayAllowGesture) {
-                    param.result = false
-                }
-            }
-        })
-        log("已安装歌词页底部手势保护 hook: ${listenerClass.name}#${onTouch.name}")
+            })
+            homeOverlayGuardInstalled = true
+            log("已安装歌词页底部手势保护 hook: ${listenerClass.name}#${onTouch.name}")
+        }.onFailure { log("歌词页底部手势保护 hook 安装失败: ${it.message}") }
     }
 
     private fun findGestureManagerClass(classLoader: ClassLoader): Class<*>? {

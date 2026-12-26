@@ -27,6 +27,9 @@ object RearGestureGate {
     @Volatile
     private var controlModeActive: Boolean = false
 
+    @Volatile
+    private var doubleTapSleepGeneration: Long = 0L
+
     private val horizontalRegions = ConcurrentHashMap<Any, RectF>()
     private var claimed = false
 
@@ -75,6 +78,14 @@ object RearGestureGate {
         horizontalRegions.remove(key)
     }
 
+    /** Called by the host when a rear-screen double-tap-to-sleep is recognized. */
+    @Synchronized
+    fun notifyDoubleTapSleep() {
+        doubleTapSleepGeneration++
+    }
+
+    fun currentDoubleTapSleepGeneration(): Long = doubleTapSleepGeneration
+
     @Synchronized
     fun reset() {
         lyricsModeActive = false
@@ -96,7 +107,8 @@ object RearGestureGate {
                 val y = event.rawY
                 claimed = when {
                     lyricsModeActive ->
-                        lyricsRegion?.contains(x, y) == true
+                        lyricsRegion?.contains(x, y) == true ||
+                            horizontalRegions.values.any { it.contains(x, y) }
                     controlModeActive ->
                         horizontalRegions.values.any { it.contains(x, y) }
                     else -> false

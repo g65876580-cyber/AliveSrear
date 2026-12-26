@@ -52,12 +52,27 @@ internal class RearMediaHub(
     private var currentArtist: String = ""
     private var currentDuration: Long = 0L
     private var moduleConfig = RearModuleConfig()
+    private var lastPreviewPublishAt = 0L
+    private var previewPublishScheduled = false
+    private val previewPublishRunnable = Runnable {
+        previewPublishScheduled = false
+        publishLivePreviewNow()
+    }
 
-    private val artworkFileCache = HashMap<String, String>()
+    private val artworkFileCache = object : LinkedHashMap<String, String>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
+            size > ARTWORK_CACHE_MAX
+    }
     private val artworkPending = HashSet<String>()
-    private val artworkFailures = HashSet<String>()
-    private val lyricsCache = HashMap<String, List<LyricLine>>()
-    private val rawLyricsCache = HashMap<String, RawLyrics>()
+    private val artworkFailures = LinkedHashSet<String>()
+    private val lyricsCache = object : LinkedHashMap<String, List<LyricLine>>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<LyricLine>>?): Boolean =
+            size > LYRICS_CACHE_MAX
+    }
+    private val rawLyricsCache = object : LinkedHashMap<String, RawLyrics>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, RawLyrics>?): Boolean =
+            size > LYRICS_CACHE_MAX
+    }
     private var currentRawLyrics: RawLyrics? = null
     private var lyricRequestGeneration = 0L
     private var lyricWaiting = false
@@ -229,7 +244,7 @@ internal class RearMediaHub(
         ) {
             requestArtwork(songKey, rawArtwork)
         }
-        publishLivePreview()
+        publishLivePreview(force = true)
     }
 
     private fun buildPlainLrc(lines: List<LyricLine>): String {
@@ -243,10 +258,31 @@ internal class RearMediaHub(
     }
 
     /**
-     * Mirrors the real player state into the settings-page preview. The provider stores a small
-     * plain snapshot; the settings preview reconstructs its own view model from it.
+     * Mirrors the real player state into the settings-page preview. Periodic playback ticks are
+     * coalesced to at most two updates per second; structural changes (song, lyrics, artwork,
+     * config) publish immediately.
      */
-    private fun publishLivePreview() {
+    private fun publishLivePreview(force: Boolean = false) {
+        if (!force) {
+            val now = SystemClock.elapsedRealtime()
+            val elapsed = now - lastPreviewPublishAt
+            if (elapsed < PREVIEW_PUBLISH_INTERVAL_MS) {
+                if (!previewPublishScheduled) {
+                    previewPublishScheduled = true
+                    mainHandler.postDelayed(
+                        previewPublishRunnable,
+                        (PREVIEW_PUBLISH_INTERVAL_MS - elapsed).coerceAtLeast(0L),
+                    )
+                }
+                return
+            }
+        }
+        mainHandler.removeCallbacks(previewPublishRunnable)
+        previewPublishScheduled = false
+        publishLivePreviewNow()
+    }
+
+    private fun publishLivePreviewNow() {
         val song = model.current
         val raw = currentRawLyrics
         val snapshot = RearLivePreviewSnapshot(
@@ -268,6 +304,7 @@ internal class RearMediaHub(
             snapshotJson = RearLivePreviewCodec.encode(snapshot),
             artworkSourceUri = song?.artwork.orEmpty(),
         )
+        lastPreviewPublishAt = SystemClock.elapsedRealtime()
     }
 
     private fun resetLyricRetryState() {
@@ -347,7 +384,7 @@ internal class RearMediaHub(
                     "rev=${config.lyricSearchRevision})",
             )
             requestAutoLyricsForCurrent(force = true)
-            publishLivePreview()
+            publishLivePreview(force = true)
             return
         }
         model.lyrics = emptyList()
@@ -355,7 +392,7 @@ internal class RearMediaHub(
         currentRawLyrics = null
         log("auto search apps changed (${config.autoSearchApps.size} selected, only=${config.autoSearchOnlySelected})")
         requestAutoLyricsForCurrent()
-        publishLivePreview()
+        publishLivePreview(force = true)
     }
 
     private fun requestAutoLyricsForCurrent(force: Boolean = false) {
@@ -367,7 +404,7 @@ internal class RearMediaHub(
             currentRawLyrics = null
             resetLyricRetryState()
             log("auto lyrics skipped for $currentPackage (not in selected apps)")
-            publishLivePreview()
+            publishLivePreview(force = true)
             return
         }
         if (!force) {
@@ -377,7 +414,7 @@ internal class RearMediaHub(
                 model.lyrics = cached
                 model.lyricsLoading = false
                 currentRawLyrics = rawLyricsCache[key]
-                publishLivePreview()
+                publishLivePreview(force = true)
                 return
             }
         }
@@ -417,6 +454,9 @@ internal class RearMediaHub(
             artworkPending.remove(rawUri)
             val bytes = reply.bytes
             if (bytes == null || bytes.isEmpty()) {
+                if (artworkFailures.size >= ARTWORK_FAILURE_MAX) {
+                    artworkFailures.remove(artworkFailures.first())
+                }
                 artworkFailures.add(rawUri)
                 log("artwork provider failed for ${rawUri.take(100)}: ${reply.error}")
                 return@fetchArtwork
@@ -438,7 +478,7 @@ internal class RearMediaHub(
         if (currentSongKey != songKey) return
         val song = model.current ?: return
         model.current = song.copy(artwork = artwork)
-        publishLivePreview()
+        publishLivePreview(force = true)
     }
 
     private fun requestLyrics(
@@ -480,7 +520,7 @@ internal class RearMediaHub(
                         context, title, artist, null, 0, 0, false,
                         reply.error ?: "未找到歌词",
                     )
-                    publishLivePreview()
+                    publishLivePreview(force = true)
                     scheduleLyricRetry(songKey)
                 }
                 return@fetchLyrics
@@ -519,7 +559,7 @@ internal class RearMediaHub(
                     lyricRetryAttempts = 0
                     lyricNextRetryAt = 0L
                 }
-                publishLivePreview()
+                publishLivePreview(force = true)
             }
         }
     }
@@ -579,7 +619,7 @@ internal class RearMediaHub(
         model.duration = 0L
         model.lyrics = emptyList()
         model.lyricsLoading = false
-        publishLivePreview()
+        publishLivePreview(force = true)
     }
 
     private fun preferredLyricSourceForPackage(pkg: String): RearLyricSource? = when {
@@ -604,5 +644,9 @@ internal class RearMediaHub(
         private const val TAG = "[AliveSmusicRear]"
         private const val LYRIC_REQUEST_TIMEOUT_MS = 45_000L
         private const val LYRIC_MAX_RETRIES = 5
+        private const val PREVIEW_PUBLISH_INTERVAL_MS = 500L
+        private const val ARTWORK_CACHE_MAX = 48
+        private const val ARTWORK_FAILURE_MAX = 64
+        private const val LYRICS_CACHE_MAX = 32
     }
 }

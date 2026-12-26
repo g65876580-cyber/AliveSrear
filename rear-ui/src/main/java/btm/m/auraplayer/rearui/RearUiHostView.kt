@@ -299,6 +299,7 @@ class RearUiHostView(
                     if (elapsed <= doubleTapTimeoutMs && dx * dx + dy * dy <= doubleTapSlop * doubleTapSlop) {
                         resetTapState()
                         suppressForDoubleTap = true
+                        RearGestureGate.notifyDoubleTapSleep()
                         requestScreenSleep()
                         return true
                     }

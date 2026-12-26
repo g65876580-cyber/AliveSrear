@@ -37,7 +37,7 @@ class RearDataProvider : ContentProvider() {
                 "lyrics" -> lyrics(extras)
                 "artwork" -> artwork(context, extras)
                 "settings" -> settings(context)
-                "hostLoaded" -> hostLoaded(context)
+                "hostLoaded" -> hostLoaded(context, extras)
                 "lyricStatus" -> lyricStatus(context, extras)
                 "livePreview" -> livePreview(context, extras)
                 else -> failure("unknown method: $method")
@@ -105,12 +105,18 @@ class RearDataProvider : ContentProvider() {
             putBoolean("cached", cached)
         }
 
-    private fun hostLoaded(context: android.content.Context?): Bundle {
+    private fun hostLoaded(context: android.content.Context?, extras: Bundle?): Bundle {
         val appContext = context?.applicationContext ?: return failure("no context")
         val versionName = runCatching {
             appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName
         }.getOrNull().orEmpty()
-        RearHostStatusStore(appContext).markHostLoaded(versionName)
+        val store = RearHostStatusStore(appContext)
+        store.markHostLoaded(versionName)
+        store.markHostCapabilities(
+            gestureHookInstalled = extras?.getBoolean("gestureHook", false) == true,
+            homeOverlayHookInstalled = extras?.getBoolean("homeOverlayHook", false) == true,
+            doubleTapSleepAvailable = extras?.getBoolean("doubleTapSleep", false) == true,
+        )
         Log.i(TAG, "host loaded report: module $versionName")
         return Bundle().apply { putBoolean("ok", true) }
     }

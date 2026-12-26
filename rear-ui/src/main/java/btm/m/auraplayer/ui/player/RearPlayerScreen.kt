@@ -19,6 +19,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDp
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateDpAsState
@@ -100,6 +101,9 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.input.pointer.pointerInput
+import kotlinx.coroutines.launch
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
@@ -313,6 +317,23 @@ fun RearPlayerScreen(
             RearGestureGate.clearLyricsRegion()
         }
     }
+    var lyricsDragActive by remember { mutableStateOf(false) }
+    var lyricsProgress by remember {
+        mutableFloatStateOf(if (displayMode == RearDisplayMode.LYRICS) 1f else 0f)
+    }
+    LaunchedEffect(displayMode, lyricsDragActive) {
+        if (!lyricsDragActive) {
+            val target = if (displayMode == RearDisplayMode.LYRICS) 1f else 0f
+            animate(
+                initialValue = lyricsProgress,
+                targetValue = target,
+                animationSpec = tween(340, easing = FastOutSlowInEasing),
+            ) { value, _ ->
+                lyricsProgress = value
+            }
+            lyricsProgress = target
+        }
+    }
     val batteryVisible = rearConfig.showBattery && displayMode != RearDisplayMode.LYRICS
     val batteryVisibility = updateTransition(batteryVisible, label = "rearBatteryVisibility")
     val batteryProgress by batteryVisibility.animateFloat(
@@ -329,9 +350,17 @@ fun RearPlayerScreen(
     val floatSpec: androidx.compose.animation.core.Transition.Segment<RearDisplayMode>.() -> androidx.compose.animation.core.FiniteAnimationSpec<Float> = {
         tween(340, easing = FastOutSlowInEasing)
     }
-    val lyricsAlpha by transition.animateFloat(transitionSpec = { floatSpec() }, label = "lyricAlpha") { mode ->
+    // Control <-> Lyrics uses an interactive progress so the title drag can scrub the
+    // transition frame by frame. AOD transitions still use the automatic Transition values.
+    val useAutoTransition = transition.currentState == RearDisplayMode.AOD ||
+        transition.targetState == RearDisplayMode.AOD
+    val autoLyricsAlpha by transition.animateFloat(
+        transitionSpec = { floatSpec() },
+        label = "lyricAlpha",
+    ) { mode ->
         if (mode == RearDisplayMode.LYRICS) 1f else 0f
     }
+    val lyricsAlpha = if (useAutoTransition) autoLyricsAlpha else lyricsProgress.coerceIn(0f, 1f)
 
     val lyricSpec = remember(resolvedAppearance.lyricTheme) { lyricThemeSpec(resolvedAppearance.lyricTheme) }
     val lyricInkBlend = if (!amoledBlack && !showSimplifiedAod && resolvedAppearance.lyricTheme != btm.m.auraplayer.playback.LyricTheme.BLUR) {
@@ -481,7 +510,7 @@ fun RearPlayerScreen(
             val narrowControls = compact || contentWidth < 235.dp
             val touchSize = if (narrowControls) 30.dp else 36.dp
             val iconSize = if (narrowControls) 17.dp else 20.dp
-            val extraVolumeHeight = if (showBottomVolume) 16.dp else 0.dp
+            val extraVolumeHeight = if (showBottomVolume) 20.dp else 0.dp
             val gapCount = if (showBottomVolume) 5f else 4f
             val timeLabelHeight = if (compact) 11.dp else 13.dp
             val controlContentHeight =
@@ -491,45 +520,66 @@ fun RearPlayerScreen(
 
             val controlInfoY = controlCoverSize + bandGap
 
-            val coverSize by transition.animateDp(transitionSpec = { spatialSpec() }, label = "coverSize") { mode ->
+            val autoCoverSize by transition.animateDp(
+                transitionSpec = { spatialSpec() },
+                label = "coverSize",
+            ) { mode ->
                 when (mode) {
                     RearDisplayMode.CONTROL -> controlCoverSize
                     RearDisplayMode.LYRICS -> lyricsCoverSize
                     RearDisplayMode.AOD -> aodCoverSize
                 }
             }
-            val coverCorner by transition.animateDp(transitionSpec = { spatialSpec() }, label = "coverCorner") { mode ->
+            val autoCoverCorner by transition.animateDp(
+                transitionSpec = { spatialSpec() },
+                label = "coverCorner",
+            ) { mode ->
                 when (mode) {
                     RearDisplayMode.CONTROL -> 9.dp
                     RearDisplayMode.LYRICS -> 6.dp
                     RearDisplayMode.AOD -> 11.dp
                 }
             }
-            val coverY by transition.animateDp(transitionSpec = { spatialSpec() }, label = "coverY") { mode ->
+            val autoCoverY by transition.animateDp(
+                transitionSpec = { spatialSpec() },
+                label = "coverY",
+            ) { mode ->
                 when (mode) {
                     RearDisplayMode.CONTROL -> 0.dp
                     RearDisplayMode.LYRICS -> 0.dp
                     RearDisplayMode.AOD -> aodCoverY
                 }
             }
-            val coverX by transition.animateDp(transitionSpec = { spatialSpec() }, label = "coverX") { mode ->
+            val autoCoverX by transition.animateDp(
+                transitionSpec = { spatialSpec() },
+                label = "coverX",
+            ) { mode ->
                 if (mode == RearDisplayMode.AOD) aodCoverX else 0.dp
             }
-            val infoX by transition.animateDp(transitionSpec = { spatialSpec() }, label = "infoX") { mode ->
+            val autoInfoX by transition.animateDp(
+                transitionSpec = { spatialSpec() },
+                label = "infoX",
+            ) { mode ->
                 when (mode) {
                     RearDisplayMode.CONTROL -> 0.dp
                     RearDisplayMode.LYRICS -> lyricsCoverSize + REAR_LYRIC_COVER_BASE_GAP_DP.dp
                     RearDisplayMode.AOD -> 0.dp
                 }
             }
-            val infoY by transition.animateDp(transitionSpec = { spatialSpec() }, label = "infoY") { mode ->
+            val autoInfoY by transition.animateDp(
+                transitionSpec = { spatialSpec() },
+                label = "infoY",
+            ) { mode ->
                 when (mode) {
                     RearDisplayMode.CONTROL -> controlInfoY
                     RearDisplayMode.LYRICS -> 3.dp
                     RearDisplayMode.AOD -> aodInfoY
                 }
             }
-            val infoTextScale by transition.animateFloat(transitionSpec = { floatSpec() }, label = "infoScale") { mode ->
+            val autoInfoTextScale by transition.animateFloat(
+                transitionSpec = { floatSpec() },
+                label = "infoScale",
+            ) { mode ->
                 when (mode) {
                     RearDisplayMode.CONTROL -> 1f
                     RearDisplayMode.LYRICS -> 0.86f
@@ -540,16 +590,38 @@ fun RearPlayerScreen(
                 transitionSpec = { spatialSpec() },
                 label = "aodInfoShiftX",
             ) { mode -> if (mode == RearDisplayMode.AOD) aodInfoShift else 0.dp }
+            val autoControlsAlpha by transition.animateFloat(
+                transitionSpec = { floatSpec() },
+                label = "ctrlAlpha",
+            ) { mode -> if (mode == RearDisplayMode.CONTROL) 1f else 0f }
+            val autoControlsBlur by transition.animateDp(
+                transitionSpec = { spatialSpec() },
+                label = "ctrlBlur",
+            ) { mode -> if (mode == RearDisplayMode.CONTROL) 0.dp else 10.dp }
+            val autoLyricsBlur by transition.animateDp(
+                transitionSpec = { spatialSpec() },
+                label = "lyricBlur",
+            ) { mode -> if (mode == RearDisplayMode.LYRICS) 0.dp else 10.dp }
 
-            val controlsAlpha by transition.animateFloat(transitionSpec = { floatSpec() }, label = "ctrlAlpha") { mode ->
-                if (mode == RearDisplayMode.CONTROL) 1f else 0f
+            val p = lyricsProgress.coerceIn(0f, 1f)
+            val coverSize = if (useAutoTransition) autoCoverSize else lerpDp(controlCoverSize, lyricsCoverSize, p)
+            val coverCorner = if (useAutoTransition) autoCoverCorner else lerpDp(9.dp, 6.dp, p)
+            val coverY = if (useAutoTransition) autoCoverY else 0.dp
+            val coverX = if (useAutoTransition) autoCoverX else 0.dp
+            val infoX = if (useAutoTransition) {
+                autoInfoX
+            } else {
+                lerpDp(0.dp, lyricsCoverSize + REAR_LYRIC_COVER_BASE_GAP_DP.dp, p)
             }
-            val controlsBlur by transition.animateDp(transitionSpec = { spatialSpec() }, label = "ctrlBlur") { mode ->
-                if (mode == RearDisplayMode.CONTROL) 0.dp else 10.dp
+            val infoY = if (useAutoTransition) autoInfoY else lerpDp(controlInfoY, 3.dp, p)
+            val infoTextScale = if (useAutoTransition) {
+                autoInfoTextScale
+            } else {
+                1f + (0.86f - 1f) * p
             }
-            val lyricsBlur by transition.animateDp(transitionSpec = { spatialSpec() }, label = "lyricBlur") { mode ->
-                if (mode == RearDisplayMode.LYRICS) 0.dp else 10.dp
-            }
+            val controlsAlpha = if (useAutoTransition) autoControlsAlpha else 1f - p
+            val controlsBlur = if (useAutoTransition) autoControlsBlur else 10.dp * p
+            val lyricsBlur = if (useAutoTransition) autoLyricsBlur else 10.dp * (1f - p)
 
             val infoTopPaddingInControl = controlInfoY + infoBlockHeight + bandGap
             val lyricsTopPadding = lyricsCoverSize + 4.dp
@@ -791,7 +863,7 @@ fun RearPlayerScreen(
                             subInk = subInk,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(16.dp),
+                                .height(20.dp),
                         )
                     }
 
@@ -799,7 +871,7 @@ fun RearPlayerScreen(
             }
 
             if (controlsAlpha > 0.01f && showTopVolume) {
-                val topVolWidth = topVolumeRoom.coerceIn(64.dp, 128.dp)
+                val topVolWidth = topVolumeRoom.coerceIn(72.dp, 160.dp)
                 val topVolX = (contentWidth - 16.dp - topVolWidth)
                     .coerceAtLeast(controlCoverSize + 12.dp)
                 // Put the bar at the cover's lower edge so it clears the status/cutout area.
@@ -832,7 +904,10 @@ fun RearPlayerScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { alpha = lyricsAlpha }
+                        .graphicsLayer {
+                            alpha = lyricsAlpha
+                            translationY = (1f - lyricsProgress.coerceIn(0f, 1f)) * 16.dp.toPx()
+                        }
                         .then(
                             if (lyricsBlur > 0.2.dp) {
                                 Modifier.blur(lyricsBlur, BlurredEdgeTreatment.Unbounded)
@@ -950,7 +1025,7 @@ fun RearPlayerScreen(
             }
 
             // Shared seamless Title + Artist block (scales & translates between Control / Lyrics / AOD)
-            val lyricsEndReserve by transition.animateDp(
+            val autoLyricsEndReserve by transition.animateDp(
                 transitionSpec = { spatialSpec() },
                 label = "lyricsEndReserve",
             ) { mode ->
@@ -968,11 +1043,28 @@ fun RearPlayerScreen(
             }
             // Lyrics mode gets a wider header that reaches left only as far as the cover's
             // right edge. The fixed feather and text starts are measured from that edge.
-            val lyricsLeftBleed by transition.animateDp(
+            val autoLyricsLeftBleed by transition.animateDp(
                 transitionSpec = { spatialSpec() },
                 label = "lyricsLeftBleed",
             ) { mode ->
                 if (mode == RearDisplayMode.LYRICS) REAR_LYRIC_COVER_BASE_GAP_DP.dp else 0.dp
+            }
+            val lyricsEndReserve = if (useAutoTransition) {
+                autoLyricsEndReserve
+            } else {
+                lerpDp(
+                    0.dp,
+                    maxOf(
+                        lyricsCoverSize + REAR_LYRIC_COVER_BASE_GAP_DP.dp,
+                        maxWidth * LYRICS_TITLE_RIGHT_RESERVE_FRACTION,
+                    ) + 3.dp,
+                    p,
+                )
+            }
+            val lyricsLeftBleed = if (useAutoTransition) {
+                autoLyricsLeftBleed
+            } else {
+                lerpDp(0.dp, REAR_LYRIC_COVER_BASE_GAP_DP.dp, p)
             }
             val headerOffsetX = (infoX - lyricsLeftBleed + aodInfoShiftX)
                 .coerceIn(0.dp, (maxWidth - 60.dp).coerceAtLeast(0.dp))
@@ -988,11 +1080,22 @@ fun RearPlayerScreen(
                 titleColor = ink,
                 artistColor = subInk,
                 displayMode = displayMode,
-                swipeEnabled = rearConfig.swipeTracks && displayMode == RearDisplayMode.CONTROL,
+                swipeEnabled = rearConfig.swipeTracks && displayMode != RearDisplayMode.AOD,
                 swipeHapticEnabled = rearConfig.swipeTracksHaptic,
                 swipeState = trackSwipeState,
                 onNext = model::next,
                 onPrevious = model::previous,
+                onVerticalDragStart = { up ->
+                    lyricsDragActive = true
+                    lyricsProgress = if (up) 0f else 1f
+                },
+                onVerticalDragProgress = { up, progress ->
+                    lyricsProgress = if (up) progress else 1f - progress
+                },
+                onVerticalDragEnd = { up, commit ->
+                    lyricsDragActive = false
+                    if (commit) setRearLyricsMode(up)
+                },
                 onExitLyrics = { setRearLyricsMode(false) },
                 modifier = Modifier
                     .offset { IntOffset(headerOffsetX.roundToPx(), infoY.roundToPx()) }
@@ -1221,12 +1324,15 @@ private fun Modifier.aodPreviewDrag(
 private fun Modifier.titleSwipeVisual(
     enabled: Boolean,
     offsetX: Float,
+    offsetY: Float,
     progress: Float,
+    verticalProgress: Float,
 ): Modifier {
     if (!enabled) return this
-    return offset { IntOffset(offsetX.roundToInt(), 0) }.graphicsLayer {
-        alpha = 1f - 0.5f * progress
-        val blurPx = 4.dp.toPx() * progress
+    return offset { IntOffset(offsetX.roundToInt(), offsetY.roundToInt()) }.graphicsLayer {
+        val combined = maxOf(progress, verticalProgress)
+        alpha = 1f - 0.5f * combined
+        val blurPx = 4.dp.toPx() * combined
         renderEffect = if (blurPx > 0.1f) {
             BlurEffect(blurPx, blurPx, TileMode.Decal)
         } else {
@@ -1252,26 +1358,44 @@ private fun RearTitleHeader(
     swipeState: TrackSwipeState,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
+    onVerticalDragStart: (up: Boolean) -> Unit,
+    onVerticalDragProgress: (up: Boolean, progress: Float) -> Unit,
+    onVerticalDragEnd: (up: Boolean, commit: Boolean) -> Unit,
     onExitLyrics: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     LaunchedEffect(swipeState.dragging, swipeState.releaseTick) {
         if (!swipeState.dragging && swipeState.releaseTick > 0) {
-            val start = swipeState.offsetX
-            if (start != 0f) {
-                val anim = Animatable(start)
-                anim.animateTo(
-                    targetValue = 0f,
-                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
-                ) {
-                    swipeState.offsetX = value
+            val startX = swipeState.offsetX
+            val startY = swipeState.offsetY
+            if (startX != 0f || startY != 0f) {
+                val animX = Animatable(startX)
+                val animY = Animatable(startY)
+                launch {
+                    animX.animateTo(
+                        targetValue = 0f,
+                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+                    ) {
+                        swipeState.offsetX = value
+                    }
+                }
+                launch {
+                    animY.animateTo(
+                        targetValue = 0f,
+                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+                    ) {
+                        swipeState.offsetY = value
+                    }
                 }
             }
             swipeState.offsetX = 0f
+            swipeState.offsetY = 0f
         }
     }
     val swipeOffsetX = if (swipeEnabled) swipeState.offsetX else 0f
+    val swipeOffsetY = if (swipeEnabled) swipeState.offsetY else 0f
     val swipeProgress = if (swipeEnabled) swipeState.progress else 0f
+    val swipeVerticalProgress = if (swipeEnabled) swipeState.verticalProgress else 0f
     Box(modifier = modifier) {
         Column(
             modifier = Modifier
@@ -1282,20 +1406,13 @@ private fun RearTitleHeader(
                             .playerTrackSwipe(
                                 enabled = true,
                                 state = swipeState,
+                                lyricsMode = displayMode == RearDisplayMode.LYRICS,
                                 next = onNext,
                                 previous = onPrevious,
+                                onVerticalDragStart = onVerticalDragStart,
+                                onVerticalDragProgress = onVerticalDragProgress,
+                                onVerticalDragEnd = onVerticalDragEnd,
                             )
-                    } else {
-                        Modifier
-                    },
-                )
-                .then(
-                    if (displayMode == RearDisplayMode.LYRICS) {
-                        Modifier.clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = onExitLyrics,
-                        )
                     } else {
                         Modifier
                     },
@@ -1312,7 +1429,15 @@ private fun RearTitleHeader(
                     artistLineHeight = artistLineHeight,
                     titleColor = titleColor,
                     artistColor = artistColor,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .titleSwipeVisual(
+                            enabled = swipeEnabled,
+                            offsetX = swipeOffsetX,
+                            offsetY = swipeOffsetY,
+                            progress = swipeProgress,
+                            verticalProgress = swipeVerticalProgress,
+                        ),
                 )
             } else {
                 Text(
@@ -1324,7 +1449,13 @@ private fun RearTitleHeader(
                     maxLines = 1,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .titleSwipeVisual(swipeEnabled, swipeOffsetX, swipeProgress)
+                        .titleSwipeVisual(
+                            enabled = swipeEnabled,
+                            offsetX = swipeOffsetX,
+                            offsetY = swipeOffsetY,
+                            progress = swipeProgress,
+                            verticalProgress = swipeVerticalProgress,
+                        )
                         .basicMarquee(),
                 )
                 if (displayMode != RearDisplayMode.AOD) {
@@ -1337,18 +1468,16 @@ private fun RearTitleHeader(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .titleSwipeVisual(swipeEnabled, swipeOffsetX, swipeProgress),
+                            .titleSwipeVisual(
+                                enabled = swipeEnabled,
+                                offsetX = swipeOffsetX,
+                                offsetY = swipeOffsetY,
+                                progress = swipeProgress,
+                                verticalProgress = swipeVerticalProgress,
+                            ),
                     )
                 }
             }
-        }
-        if (swipeEnabled) {
-            TrackSwipeHint(
-                state = swipeState,
-                hapticEnabled = swipeHapticEnabled,
-                ink = titleColor,
-                modifier = Modifier.matchParentSize(),
-            )
         }
     }
 }
@@ -1358,11 +1487,31 @@ private fun TrackSwipeHint(
     state: TrackSwipeState,
     hapticEnabled: Boolean,
     ink: Color,
+    lyricsMode: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val direction by remember { derivedStateOf { state.direction } }
-    if (direction == 0) return
-    val pastThreshold by remember { derivedStateOf { state.pastThreshold } }
+    val verticalUp by remember {
+        derivedStateOf {
+            !lyricsMode && direction == 0 && state.verticalProgress > 0.05f
+        }
+    }
+    val verticalDown by remember {
+        derivedStateOf {
+            lyricsMode && direction == 0 && state.verticalDownProgress > 0.05f
+        }
+    }
+    val vertical = verticalUp || verticalDown
+    if (direction == 0 && !vertical) return
+    val pastThreshold by remember {
+        derivedStateOf {
+            when {
+                verticalUp -> state.pastVerticalThreshold
+                verticalDown -> state.pastVerticalDownThreshold
+                else -> state.pastThreshold
+            }
+        }
+    }
     val bounce = remember { Animatable(1f) }
     val haptics = LocalHapticFeedback.current
     LaunchedEffect(pastThreshold) {
@@ -1385,17 +1534,22 @@ private fun TrackSwipeHint(
         animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
         label = "swipeHintBlur",
     )
+    val progress = when {
+        verticalUp -> state.verticalProgress
+        verticalDown -> state.verticalDownProgress
+        else -> state.progress
+    }
     Box(
-        modifier = modifier.padding(
-            start = if (direction < 0) 4.dp else 12.dp,
-            end = 12.dp,
-        ),
-        contentAlignment = if (direction > 0) Alignment.CenterEnd else Alignment.CenterStart,
+        modifier = modifier.padding(horizontal = 12.dp),
+        contentAlignment = when {
+            vertical -> Alignment.Center
+            direction > 0 -> Alignment.CenterEnd
+            else -> Alignment.CenterStart
+        },
     ) {
         Box(
             modifier = Modifier
                 .graphicsLayer {
-                    val progress = state.progress
                     alpha = (0.25f + 0.75f * progress).coerceIn(0f, 1f)
                     val scale = (0.94f + 0.06f * progress) * bounceScale
                     scaleX = scale
@@ -1409,7 +1563,6 @@ private fun TrackSwipeHint(
                     }
                 }
                 .drawBehind {
-                    val progress = state.progress
                     drawRoundRect(
                         color = ink.copy(alpha = 0.12f + 0.12f * progress),
                         cornerRadius = CornerRadius(size.height / 2f),
@@ -1419,7 +1572,14 @@ private fun TrackSwipeHint(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = if (direction > 0) "下一首 ›" else "‹ 上一首",
+                text = when {
+                    verticalUp && pastThreshold -> "松手进入歌词"
+                    verticalUp -> "↑ 上滑看歌词"
+                    verticalDown && pastThreshold -> "松手回到控制页"
+                    verticalDown -> "↓ 下滑回控制页"
+                    direction > 0 -> "下一首 ›"
+                    else -> "‹ 上一首"
+                },
                 color = ink,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -1757,9 +1917,25 @@ private fun RearPillSlider(
     val latestValue by rememberUpdatedState(value.coerceIn(0f, 1f))
     val clamped = value.coerceIn(0f, 1f)
     val regionKey = remember { Any() }
+    var pressed by remember { mutableStateOf(false) }
+    val trackThickness by animateDpAsState(
+        targetValue = if (pressed) 10.dp else 6.dp,
+        animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+        label = "pillSliderTrackThickness",
+    )
     Canvas(
         modifier = modifier
             .claimHorizontalSystemGesture(regionKey)
+            // Observe the raw press/release without consuming it, so the track thickens as
+            // soon as the user holds the slider rather than only after drag slop is crossed.
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        pressed = event.changes.any { it.pressed }
+                    }
+                }
+            }
             .pointerInput(Unit) {
                 var dragFraction = 0f
                 detectHorizontalDragGestures(
@@ -1777,26 +1953,29 @@ private fun RearPillSlider(
                 )
             },
     ) {
-        val trackHeight = 6.dp.toPx().coerceAtMost(size.height * 0.55f)
+        val trackPx = trackThickness.toPx().coerceAtMost(size.height * 0.55f)
         val cy = size.height / 2f
-        val radius = trackHeight / 2f
+        val radius = trackPx / 2f
         drawRoundRect(
             color = trackColor,
             topLeft = Offset(0f, cy - radius),
-            size = Size(size.width, trackHeight),
+            size = Size(size.width, trackPx),
             cornerRadius = CornerRadius(radius, radius),
         )
-        val fillWidth = (size.width * clamped).coerceAtLeast(if (clamped > 0f) trackHeight else 0f)
+        val fillWidth = (size.width * clamped).coerceAtLeast(if (clamped > 0f) trackPx else 0f)
         if (fillWidth > 0f) {
             drawRoundRect(
                 color = activeColor,
                 topLeft = Offset(0f, cy - radius),
-                size = Size(fillWidth, trackHeight),
+                size = Size(fillWidth, trackPx),
                 cornerRadius = CornerRadius(radius, radius),
             )
         }
     }
 }
+
+private fun lerpDp(start: Dp, stop: Dp, fraction: Float): Dp =
+    start + (stop - start) * fraction
 
 private fun formatPlaybackTime(ms: Long): String {
     val totalSeconds = (ms.coerceAtLeast(0L) / 1000L)
@@ -2018,10 +2197,13 @@ private fun RearVolumeBar(
     }
     val showGlyphs = showAdjustIcons || dragging
 
-    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Box(
             modifier = Modifier
-                .size(16.dp)
+                .size(20.dp)
                 .clip(CircleShape)
                 .clickable(role = Role.Button, onClick = { nudge(-1) })
                 .semantics { contentDescription = "减小音量" },
@@ -2055,7 +2237,7 @@ private fun RearVolumeBar(
         Spacer(Modifier.width(2.dp))
         Box(
             modifier = Modifier
-                .size(16.dp)
+                .size(20.dp)
                 .clip(CircleShape)
                 .clickable(role = Role.Button, onClick = { nudge(1) })
                 .semantics { contentDescription = "增大音量" },

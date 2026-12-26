@@ -18,6 +18,9 @@ data class RearLyricStatus(
 data class RearHostStatus(
     val loadedAt: Long = 0L,
     val hostVersion: String = "",
+    val gestureHookInstalled: Boolean = false,
+    val homeOverlayHookInstalled: Boolean = false,
+    val doubleTapSleepAvailable: Boolean = false,
     val lastLyric: RearLyricStatus = RearLyricStatus(),
 ) {
     val loaded: Boolean get() = loadedAt > 0L
@@ -36,6 +39,9 @@ class RearHostStatusStore(context: Context) {
         return RearHostStatus(
             loadedAt = prefs.getLong(KEY_LOADED_AT, 0L),
             hostVersion = prefs.getString(KEY_HOST_VERSION, "").orEmpty(),
+            gestureHookInstalled = prefs.getBoolean(KEY_GESTURE_HOOK, false),
+            homeOverlayHookInstalled = prefs.getBoolean(KEY_HOME_OVERLAY_HOOK, false),
+            doubleTapSleepAvailable = prefs.getBoolean(KEY_DOUBLE_TAP_SLEEP, false),
             lastLyric = RearLyricStatus(
                 title = prefs.getString(KEY_LYRIC_TITLE, "").orEmpty(),
                 artist = prefs.getString(KEY_LYRIC_ARTIST, "").orEmpty(),
@@ -53,6 +59,18 @@ class RearHostStatusStore(context: Context) {
         prefs.edit()
             .putLong(KEY_LOADED_AT, System.currentTimeMillis())
             .putString(KEY_HOST_VERSION, versionName)
+            .apply()
+    }
+
+    fun markHostCapabilities(
+        gestureHookInstalled: Boolean,
+        homeOverlayHookInstalled: Boolean,
+        doubleTapSleepAvailable: Boolean,
+    ) {
+        prefs.edit()
+            .putBoolean(KEY_GESTURE_HOOK, gestureHookInstalled)
+            .putBoolean(KEY_HOME_OVERLAY_HOOK, homeOverlayHookInstalled)
+            .putBoolean(KEY_DOUBLE_TAP_SLEEP, doubleTapSleepAvailable)
             .apply()
     }
 
@@ -104,6 +122,9 @@ class RearHostStatusStore(context: Context) {
         const val PREFS_NAME = "rear_host_status"
         const val KEY_LOADED_AT = "host_loaded_at"
         const val KEY_HOST_VERSION = "host_version"
+        const val KEY_GESTURE_HOOK = "gesture_hook_installed"
+        const val KEY_HOME_OVERLAY_HOOK = "home_overlay_hook_installed"
+        const val KEY_DOUBLE_TAP_SLEEP = "double_tap_sleep_available"
         const val KEY_LYRIC_TITLE = "lyric_title"
         const val KEY_LYRIC_ARTIST = "lyric_artist"
         const val KEY_LYRIC_SOURCE = "lyric_source"

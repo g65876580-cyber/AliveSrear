@@ -17,6 +17,7 @@ import android.view.WindowInsets
 import android.widget.FrameLayout
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
@@ -127,6 +128,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.ViewCompat
 import btm.m.auraplayer.AuraApplication
@@ -172,6 +174,7 @@ import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.darkColorScheme
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 private enum class RearDisplayMode {
@@ -318,6 +321,7 @@ fun RearPlayerScreen(
         }
     }
     var lyricsDragActive by remember { mutableStateOf(false) }
+    var hintAnchorY by remember { mutableStateOf<Dp?>(null) }
     var lyricsProgress by remember {
         mutableFloatStateOf(if (displayMode == RearDisplayMode.LYRICS) 1f else 0f)
     }
@@ -327,19 +331,18 @@ fun RearPlayerScreen(
             animate(
                 initialValue = lyricsProgress,
                 targetValue = target,
-                animationSpec = tween(340, easing = FastOutSlowInEasing),
+                animationSpec = tween(340, easing = LinearOutSlowInEasing),
             ) { value, _ ->
                 lyricsProgress = value
             }
             lyricsProgress = target
         }
     }
-    val batteryVisible = rearConfig.showBattery && displayMode != RearDisplayMode.LYRICS
-    val batteryVisibility = updateTransition(batteryVisible, label = "rearBatteryVisibility")
-    val batteryProgress by batteryVisibility.animateFloat(
-        transitionSpec = { tween(450, easing = FastOutSlowInEasing) },
-        label = "rearBatteryProgress",
-    ) { visible -> if (visible) 1f else 0f }
+    val batteryProgress = when {
+        !rearConfig.showBattery -> 0f
+        displayMode == RearDisplayMode.AOD -> 1f
+        else -> 1f - lyricsProgress.coerceIn(0f, 1f)
+    }
 
     val safeGeometry = rememberRearSafeGeometry()
     val safeInsets = safeGeometry.padding
@@ -399,6 +402,9 @@ fun RearPlayerScreen(
     }
 
     val trackSwipeState = rememberTrackSwipeState()
+    LaunchedEffect(trackSwipeState.dragging) {
+        if (!trackSwipeState.dragging) hintAnchorY = null
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -614,14 +620,53 @@ fun RearPlayerScreen(
                 lerpDp(0.dp, lyricsCoverSize + REAR_LYRIC_COVER_BASE_GAP_DP.dp, p)
             }
             val infoY = if (useAutoTransition) autoInfoY else lerpDp(controlInfoY, 3.dp, p)
+            // The title is positioned by the same transition progress as the rest of the page.
+            // During a vertical drag the progress is derived from the title's dragged position
+            // (see onVerticalDragProgress), so the title under the finger is exactly the title
+            // that remains after release — no final jump.
+            val titleSpan = (controlInfoY - 3.dp).value
+            val titlePosition = if (titleSpan > 0f) {
+                ((infoY.value - 3f) / titleSpan).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            val transitionBlurFactor = if (useAutoTransition) {
+                0f
+            } else {
+                1f - kotlin.math.abs(2f * titlePosition - 1f)
+            }
+            // Allow the title to keep moving a little past the page target, with very strong
+            // resistance, instead of hitting a hard stop at the target position.
+            val titleTravelDp = (controlInfoY - 3.dp).value.coerceAtLeast(1f)
+            val titleDragOffsetDp = with(LocalDensity.current) {
+                trackSwipeState.offsetY.toDp()
+            }.value
+            val overscrollTarget = if (lyricsDragActive) {
+                if (displayMode == RearDisplayMode.LYRICS) {
+                    (titleDragOffsetDp - titleTravelDp).coerceAtLeast(0f) * 0.2f
+                } else {
+                    -((-titleDragOffsetDp - titleTravelDp).coerceAtLeast(0f) * 0.2f)
+                }
+            } else {
+                0f
+            }
+            val titleOverscrollY by animateDpAsState(
+                targetValue = overscrollTarget.dp,
+                animationSpec = if (lyricsDragActive) {
+                    snap()
+                } else {
+                    tween(180, easing = LinearOutSlowInEasing)
+                },
+                label = "titleOverscrollY",
+            )
             val infoTextScale = if (useAutoTransition) {
                 autoInfoTextScale
             } else {
                 1f + (0.86f - 1f) * p
             }
             val controlsAlpha = if (useAutoTransition) autoControlsAlpha else 1f - p
-            val controlsBlur = if (useAutoTransition) autoControlsBlur else 10.dp * p
-            val lyricsBlur = if (useAutoTransition) autoLyricsBlur else 10.dp * (1f - p)
+            val controlsBlur = if (useAutoTransition) autoControlsBlur else (12f * transitionBlurFactor).dp
+            val lyricsBlur = if (useAutoTransition) autoLyricsBlur else (12f * transitionBlurFactor).dp
 
             val infoTopPaddingInControl = controlInfoY + infoBlockHeight + bandGap
             val lyricsTopPadding = lyricsCoverSize + 4.dp
@@ -973,6 +1018,7 @@ fun RearPlayerScreen(
             // Shared seamless Cover (adapts aspect ratio when irregular cover adaptation is enabled)
             Box(
                 modifier = Modifier
+                    .zIndex(1f)
                     .offset { IntOffset(coverX.roundToPx(), coverY.roundToPx()) }
                     .size(coverSize)
                     .aodPreviewDrag(aodDragEnabled, aodWidthPx, aodHeightPx) { dx, dy ->
@@ -1070,6 +1116,42 @@ fun RearPlayerScreen(
                 .coerceIn(0.dp, (maxWidth - 60.dp).coerceAtLeast(0.dp))
             val headerWidth = (maxWidth - infoX - lyricsEndReserve + lyricsLeftBleed - aodInfoShiftX)
                 .coerceAtLeast(60.dp)
+            // Title blur uses the straight-line distance from the title's actual position to the
+            // two target points (control title position and lyrics title position), not separate
+            // horizontal/vertical components. It is sharp at either target and strongest halfway
+            // between them, with no discontinuity at the midpoint.
+            val titleCurrentX = headerOffsetX + with(LocalDensity.current) {
+                trackSwipeState.offsetX.toDp()
+            }
+            val titleCurrentY = infoY + titleOverscrollY
+            val titleTargetControlX = 0.dp
+            val titleTargetControlY = controlInfoY
+            val titleTargetLyricsX = lyricsCoverSize
+            val titleTargetLyricsY = 3.dp
+            val dxControl = (titleCurrentX - titleTargetControlX).value
+            val dyControl = (titleCurrentY - titleTargetControlY).value
+            val dxLyrics = (titleCurrentX - titleTargetLyricsX).value
+            val dyLyrics = (titleCurrentY - titleTargetLyricsY).value
+            val distanceControl = kotlin.math.sqrt(dxControl * dxControl + dyControl * dyControl)
+            val distanceLyrics = kotlin.math.sqrt(dxLyrics * dxLyrics + dyLyrics * dyLyrics)
+            val targetHalfDistance = kotlin.math.sqrt(
+                (titleTargetLyricsX - titleTargetControlX).value.let { it * it } +
+                    (titleTargetLyricsY - titleTargetControlY).value.let { it * it },
+            ) / 2f
+            val titleBlurFactor = (minOf(distanceControl, distanceLyrics) /
+                targetHalfDistance.coerceAtLeast(1f)).coerceIn(0f, 1f)
+            val titleTransitionBlur = (8f * titleBlurFactor).dp
+            // The hint still follows the background's vertical transition blur, but with a small
+            // dead zone so a short upward movement does not blur it.
+            val hintDeadZone = 0.15f
+            val hintBlurT = ((transitionBlurFactor - hintDeadZone) / (1f - hintDeadZone))
+                .coerceIn(0f, 1f)
+            val hintBackgroundBlur = (8f * (if (hintBlurT <= 0f) 0f else hintBlurT.pow(0.7f))).dp
+            val hintOffsetY = if (hintAnchorY != null) {
+                hintAnchorY!! - infoY
+            } else {
+                0.dp
+            }
             RearTitleHeader(
                 title = song.title,
                 artist = song.artist,
@@ -1087,18 +1169,35 @@ fun RearPlayerScreen(
                 onPrevious = model::previous,
                 onVerticalDragStart = { up ->
                     lyricsDragActive = true
+                    hintAnchorY = if (displayMode == RearDisplayMode.LYRICS) 3.dp else controlInfoY
                     lyricsProgress = if (up) 0f else 1f
                 },
-                onVerticalDragProgress = { up, progress ->
-                    lyricsProgress = if (up) progress else 1f - progress
+                onVerticalDragProgress = { up, _ ->
+                    val offsetDp = with(gestureDensity) {
+                        trackSwipeState.offsetY.toDp()
+                    }.value
+                    val travel = (controlInfoY - 3.dp).value.coerceAtLeast(1f)
+                    lyricsProgress = if (up) {
+                        (-offsetDp / travel).coerceIn(0f, 1f)
+                    } else {
+                        1f - (offsetDp / travel).coerceIn(0f, 1f)
+                    }
                 },
                 onVerticalDragEnd = { up, commit ->
                     lyricsDragActive = false
                     if (commit) setRearLyricsMode(up)
                 },
                 onExitLyrics = { setRearLyricsMode(false) },
+                titleTransitionBlur = titleTransitionBlur,
+                hintBackgroundBlur = hintBackgroundBlur,
+                hintOffsetY = hintOffsetY,
                 modifier = Modifier
-                    .offset { IntOffset(headerOffsetX.roundToPx(), infoY.roundToPx()) }
+                    .offset {
+                        IntOffset(
+                            headerOffsetX.roundToPx(),
+                            (infoY + titleOverscrollY).roundToPx(),
+                        )
+                    }
                     .width(headerWidth)
                     .aodPreviewDrag(aodDragEnabled, aodWidthPx, aodHeightPx) { dx, dy ->
                         latestAodDrag.value?.invoke(RearAodComponent.INFO, dx, dy)
@@ -1327,12 +1426,13 @@ private fun Modifier.titleSwipeVisual(
     offsetY: Float,
     progress: Float,
     verticalProgress: Float,
+    blurVertical: Boolean = true,
+    transitionBlur: Dp = 0.dp,
 ): Modifier {
     if (!enabled) return this
     return offset { IntOffset(offsetX.roundToInt(), offsetY.roundToInt()) }.graphicsLayer {
-        val combined = maxOf(progress, verticalProgress)
-        alpha = 1f - 0.5f * combined
-        val blurPx = 4.dp.toPx() * combined
+        alpha = 1f
+        val blurPx = transitionBlur.toPx()
         renderEffect = if (blurPx > 0.1f) {
             BlurEffect(blurPx, blurPx, TileMode.Decal)
         } else {
@@ -1362,8 +1462,26 @@ private fun RearTitleHeader(
     onVerticalDragProgress: (up: Boolean, progress: Float) -> Unit,
     onVerticalDragEnd: (up: Boolean, commit: Boolean) -> Unit,
     onExitLyrics: () -> Unit,
+    titleTransitionBlur: Dp = 0.dp,
+    hintBackgroundBlur: Dp = 0.dp,
+    hintOffsetY: Dp = 0.dp,
     modifier: Modifier = Modifier,
 ) {
+    val haptics = LocalHapticFeedback.current
+    var verticalHapticFired by remember { mutableStateOf(false) }
+    LaunchedEffect(swipeState.dragging) {
+        if (swipeState.dragging) verticalHapticFired = false
+    }
+    LaunchedEffect(swipeState.dragging, swipeState.pastVerticalThreshold) {
+        if (swipeState.dragging && swipeState.verticalLocked && !verticalHapticFired &&
+            swipeState.pastVerticalThreshold
+        ) {
+            verticalHapticFired = true
+            if (swipeHapticEnabled) {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            }
+        }
+    }
     LaunchedEffect(swipeState.dragging, swipeState.releaseTick) {
         if (!swipeState.dragging && swipeState.releaseTick > 0) {
             val startX = swipeState.offsetX
@@ -1388,14 +1506,16 @@ private fun RearTitleHeader(
                     }
                 }
             }
-            swipeState.offsetX = 0f
-            swipeState.offsetY = 0f
         }
     }
     val swipeOffsetX = if (swipeEnabled) swipeState.offsetX else 0f
     val swipeOffsetY = if (swipeEnabled) swipeState.offsetY else 0f
     val swipeProgress = if (swipeEnabled) swipeState.progress else 0f
-    val swipeVerticalProgress = if (swipeEnabled) swipeState.verticalProgress else 0f
+    val swipeVerticalProgress = if (swipeEnabled) {
+        maxOf(swipeState.verticalProgress, swipeState.verticalDownProgress)
+    } else {
+        0f
+    }
     Box(modifier = modifier) {
         Column(
             modifier = Modifier
@@ -1434,9 +1554,11 @@ private fun RearTitleHeader(
                         .titleSwipeVisual(
                             enabled = swipeEnabled,
                             offsetX = swipeOffsetX,
-                            offsetY = swipeOffsetY,
+                            offsetY = 0f,
                             progress = swipeProgress,
                             verticalProgress = swipeVerticalProgress,
+                            blurVertical = false,
+                            transitionBlur = titleTransitionBlur,
                         ),
                 )
             } else {
@@ -1452,9 +1574,11 @@ private fun RearTitleHeader(
                         .titleSwipeVisual(
                             enabled = swipeEnabled,
                             offsetX = swipeOffsetX,
-                            offsetY = swipeOffsetY,
+                            offsetY = 0f,
                             progress = swipeProgress,
                             verticalProgress = swipeVerticalProgress,
+                            blurVertical = false,
+                            transitionBlur = titleTransitionBlur,
                         )
                         .basicMarquee(),
                 )
@@ -1471,13 +1595,24 @@ private fun RearTitleHeader(
                             .titleSwipeVisual(
                                 enabled = swipeEnabled,
                                 offsetX = swipeOffsetX,
-                                offsetY = swipeOffsetY,
+                                offsetY = 0f,
                                 progress = swipeProgress,
                                 verticalProgress = swipeVerticalProgress,
+                                blurVertical = false,
+                                transitionBlur = titleTransitionBlur,
                             ),
                     )
                 }
             }
+        }
+        if (swipeEnabled) {
+            TrackSwipeHint(
+                state = swipeState,
+                hapticEnabled = swipeHapticEnabled,
+                ink = titleColor,
+                backgroundBlur = hintBackgroundBlur,
+                modifier = Modifier.matchParentSize().offset(y = hintOffsetY),
+            )
         }
     }
 }
@@ -1487,35 +1622,24 @@ private fun TrackSwipeHint(
     state: TrackSwipeState,
     hapticEnabled: Boolean,
     ink: Color,
-    lyricsMode: Boolean,
+    backgroundBlur: Dp = 0.dp,
     modifier: Modifier = Modifier,
 ) {
     val direction by remember { derivedStateOf { state.direction } }
-    val verticalUp by remember {
-        derivedStateOf {
-            !lyricsMode && direction == 0 && state.verticalProgress > 0.05f
-        }
-    }
-    val verticalDown by remember {
-        derivedStateOf {
-            lyricsMode && direction == 0 && state.verticalDownProgress > 0.05f
-        }
-    }
-    val vertical = verticalUp || verticalDown
-    if (direction == 0 && !vertical) return
-    val pastThreshold by remember {
-        derivedStateOf {
-            when {
-                verticalUp -> state.pastVerticalThreshold
-                verticalDown -> state.pastVerticalDownThreshold
-                else -> state.pastThreshold
-            }
-        }
-    }
+    val hintVisible by animateFloatAsState(
+        targetValue = if (state.hintSuppressed || direction == 0) 0f else 1f,
+        animationSpec = tween(durationMillis = 140),
+        label = "swipeHintVisible",
+    )
+    var lastDirection by remember { mutableStateOf(0) }
+    if (direction != 0) lastDirection = direction
+    val shownDirection = if (direction != 0) direction else lastDirection
+    if (hintVisible <= 0.001f || shownDirection == 0) return
+    val pastThreshold by remember { derivedStateOf { state.pastThreshold } }
     val bounce = remember { Animatable(1f) }
     val haptics = LocalHapticFeedback.current
-    LaunchedEffect(pastThreshold) {
-        if (pastThreshold) {
+    LaunchedEffect(pastThreshold, state.hintSuppressed, direction) {
+        if (pastThreshold && !state.hintSuppressed && direction != 0) {
             if (hapticEnabled) {
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
             }
@@ -1529,33 +1653,35 @@ private fun TrackSwipeHint(
         }
     }
     val bounceScale = bounce.value
+    val verticalMoving = state.verticalActive
     val hintBlur by animateDpAsState(
-        targetValue = if (pastThreshold) 0.dp else 6.dp,
+        targetValue = when {
+            state.hintSuppressed -> 8.dp
+            verticalMoving -> 0.dp
+            pastThreshold -> 0.dp
+            else -> 6.dp
+        },
         animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
         label = "swipeHintBlur",
     )
-    val progress = when {
-        verticalUp -> state.verticalProgress
-        verticalDown -> state.verticalDownProgress
-        else -> state.progress
-    }
     Box(
-        modifier = modifier.padding(horizontal = 12.dp),
-        contentAlignment = when {
-            vertical -> Alignment.Center
-            direction > 0 -> Alignment.CenterEnd
-            else -> Alignment.CenterStart
-        },
+        modifier = modifier.padding(
+            start = if (shownDirection < 0) 4.dp else 12.dp,
+            end = 12.dp,
+        ),
+        contentAlignment = if (shownDirection > 0) Alignment.CenterEnd else Alignment.CenterStart,
     ) {
         Box(
             modifier = Modifier
                 .graphicsLayer {
-                    alpha = (0.25f + 0.75f * progress).coerceIn(0f, 1f)
-                    val scale = (0.94f + 0.06f * progress) * bounceScale
+                    val progress = state.progress
+                    alpha = (0.25f + 0.75f * progress).coerceIn(0f, 1f) * hintVisible
+                    val scale = (0.94f + 0.06f * progress) * bounceScale *
+                        (0.92f + 0.08f * hintVisible)
                     scaleX = scale
                     scaleY = scale
-                    // Stay softly blurred until the threshold, then sharpen over ~190ms.
-                    val blurPx = hintBlur.toPx()
+                    // Follow the page's transition blur as well as the hint's own threshold blur.
+                    val blurPx = maxOf(hintBlur.toPx(), backgroundBlur.toPx())
                     renderEffect = if (blurPx > 0.1f) {
                         BlurEffect(blurPx, blurPx, TileMode.Decal)
                     } else {
@@ -1563,6 +1689,7 @@ private fun TrackSwipeHint(
                     }
                 }
                 .drawBehind {
+                    val progress = state.progress
                     drawRoundRect(
                         color = ink.copy(alpha = 0.12f + 0.12f * progress),
                         cornerRadius = CornerRadius(size.height / 2f),
@@ -1572,14 +1699,7 @@ private fun TrackSwipeHint(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = when {
-                    verticalUp && pastThreshold -> "松手进入歌词"
-                    verticalUp -> "↑ 上滑看歌词"
-                    verticalDown && pastThreshold -> "松手回到控制页"
-                    verticalDown -> "↓ 下滑回控制页"
-                    direction > 0 -> "下一首 ›"
-                    else -> "‹ 上一首"
-                },
+                text = if (shownDirection > 0) "下一首 ›" else "‹ 上一首",
                 color = ink,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -1631,8 +1751,6 @@ private fun RearLyricHeaderMarquee(
         val artistWidthPx = artistLayout.size.width.toFloat()
         // The header's left edge is the small cover's right edge; all three final values are
         // measured from there.
-        val leftFadePx = with(density) { REAR_LYRIC_LEFT_FEATHER_DP.dp.toPx() }
-            .coerceIn(0f, viewportPx * 0.35f)
         val rightFadePx = with(density) { REAR_LYRIC_MARQUEE_FEATHER_DP.dp.toPx() }
             .coerceAtMost(viewportPx * 0.25f)
         val maxStartPx = (viewportPx - rightFadePx - 1f).coerceAtLeast(0f)
@@ -1640,6 +1758,12 @@ private fun RearLyricHeaderMarquee(
             .coerceIn(0f, maxStartPx)
         val artistStartPx = with(density) { REAR_LYRIC_ARTIST_START_DP.dp.toPx() }
             .coerceIn(0f, maxStartPx)
+        // Keep the left feather strictly before the title/artist glyphs. The old 16dp feather
+        // reached into the 8dp text inset and visibly blurred the first character.
+        val leftFadePx = minOf(
+            with(density) { REAR_LYRIC_LEFT_FEATHER_DP.dp.toPx() },
+            minOf(titleStartPx, artistStartPx) - with(density) { 1.dp.toPx() },
+        ).coerceIn(0f, viewportPx * 0.35f)
         val titleContentWidthPx = (viewportPx - titleStartPx - rightFadePx).coerceAtLeast(1f)
         val artistContentWidthPx = (viewportPx - artistStartPx - rightFadePx).coerceAtLeast(1f)
         val titleOverflow = titleWidthPx > titleContentWidthPx + 0.5f

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package btm.m.auraplayer.ui.player
 
+import android.os.SystemClock
 import android.util.Log
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.runtime.Composable
@@ -33,7 +34,23 @@ internal class TrackSwipeState(
     var offsetY by mutableFloatStateOf(0f)
         internal set
 
+    /** Unresisted vertical finger distance, used for the critical-point haptic/commit. */
+    var rawOffsetY by mutableFloatStateOf(0f)
+        internal set
+
     var dragging by mutableStateOf(false)
+        internal set
+
+    /** A vertical drag has claimed this gesture; hide the horizontal hint and skip track switching. */
+    var verticalLocked by mutableStateOf(false)
+        internal set
+
+    /** Hide the horizontal hint (animated) as soon as a vertical gesture begins. */
+    var hintSuppressed by mutableStateOf(false)
+        internal set
+
+    /** Any vertical movement in this gesture (used to disable horizontal-only blur). */
+    var verticalActive by mutableStateOf(false)
         internal set
 
     internal var releaseTick by mutableIntStateOf(0)
@@ -61,10 +78,10 @@ internal class TrackSwipeState(
         get() = abs(offsetX) >= thresholdPx
 
     val pastVerticalThreshold: Boolean
-        get() = offsetY <= -verticalThresholdPx
+        get() = rawOffsetY <= -verticalThresholdPx
 
     val pastVerticalDownThreshold: Boolean
-        get() = offsetY >= verticalThresholdPx
+        get() = rawOffsetY >= verticalThresholdPx
 
     internal fun resisted(rawDelta: Float): Float {
         val magnitude = abs(rawDelta)
@@ -77,13 +94,9 @@ internal class TrackSwipeState(
     }
 
     internal fun resistedVertical(rawDelta: Float): Float {
-        val magnitude = abs(rawDelta)
-        val resisted = if (magnitude <= verticalThresholdPx) {
-            magnitude
-        } else {
-            verticalThresholdPx + (magnitude - verticalThresholdPx) * 0.35f
-        }
-        return resisted.coerceAtMost(verticalMaxOffsetPx) * sign(rawDelta)
+        // No pre-limit damping: the title follows 1:1 until the target. Overscroll beyond the
+        // target is damped separately in RearPlayerScreen.
+        return rawDelta
     }
 }
 
@@ -121,18 +134,26 @@ internal fun Modifier.playerTrackSwipe(
     } else {
         Modifier
     }
-    return claimModifier.pointerInput(enabled, state) {
+    return claimModifier.pointerInput(enabled, state, lyricsMode) {
         if (!enabled) return@pointerInput
         var rawX = 0f
         var rawY = 0f
         var verticalDragStarted = false
         var verticalUp = false
+        var dragStartMs = 0L
+        var lastDragMs = 0L
         detectDragGestures(
             onDragStart = {
                 rawX = state.offsetX
                 rawY = state.offsetY
+                state.rawOffsetY = 0f
                 verticalDragStarted = false
+                state.verticalLocked = false
+                state.hintSuppressed = false
+                state.verticalActive = false
                 verticalUp = false
+                dragStartMs = SystemClock.uptimeMillis()
+                lastDragMs = dragStartMs
                 state.dragging = true
                 Log.i("[AliveSmusicRear]", "trackSwipe start offsetX=${state.offsetX} offsetY=${state.offsetY}")
             },
@@ -141,63 +162,91 @@ internal fun Modifier.playerTrackSwipe(
                     onVerticalEnd(verticalUp, false)
                     verticalDragStarted = false
                 }
+                state.verticalLocked = false
+                state.rawOffsetY = 0f
                 state.dragging = false
                 state.releaseTick++
             },
             onDragEnd = {
                 val finalX = state.offsetX
                 val finalY = state.offsetY
+                val elapsed = (lastDragMs - dragStartMs).coerceAtLeast(1L)
+                val fastVerticalFlick = verticalDragStarted &&
+                    ((verticalUp && state.rawOffsetY < 0f) || (!verticalUp && state.rawOffsetY > 0f)) &&
+                    abs(state.rawOffsetY) >= state.verticalThresholdPx * 0.25f &&
+                    abs(state.rawOffsetY) > abs(rawX) * 0.5f &&
+                    elapsed <= 260L &&
+                    abs(state.rawOffsetY) / elapsed >= state.verticalThresholdPx / 450f
                 Log.i("[AliveSmusicRear]", "trackSwipe end x=$finalX y=$finalY")
                 state.dragging = false
                 state.releaseTick++
-                var verticalCommitted = false
                 if (verticalDragStarted) {
                     val commit = if (verticalUp) {
-                        finalY <= -state.verticalThresholdPx
+                        state.rawOffsetY <= -state.verticalThresholdPx || fastVerticalFlick
                     } else {
-                        finalY >= state.verticalThresholdPx
+                        state.rawOffsetY >= state.verticalThresholdPx || fastVerticalFlick
                     }
                     if (commit) {
-                        onVerticalEnd(verticalUp, true)
-                        verticalCommitted = true
-                    } else {
-                        onVerticalEnd(verticalUp, false)
+                        // A fast flick commits even below the normal threshold, and must also
+                        // suppress the horizontal switch/hint for this gesture.
+                        state.verticalLocked = true
+                        state.hintSuppressed = true
                     }
+                    onVerticalEnd(verticalUp, commit)
                     verticalDragStarted = false
                 }
-                if (!verticalCommitted) {
+                // Horizontal switching is only suppressed after the vertical gesture has
+                // actually claimed the drag. A tiny vertical wobble during a horizontal swipe
+                // still allows the track switch.
+                if (!state.verticalLocked) {
                     if (finalX <= -state.thresholdPx) {
                         onNext()
                     } else if (finalX >= state.thresholdPx) {
                         onPrevious()
                     }
                 }
+                state.verticalLocked = false
+                state.rawOffsetY = 0f
             },
         ) { change, amount ->
             change.consume()
             rawX += amount.x
             rawY += amount.y
-            // Both axes follow the finger at the same time, with rubber-band resistance.
-            state.offsetX = state.resisted(rawX)
+            lastDragMs = change.uptimeMillis
+            state.rawOffsetY = rawY
             // Only the direction that has a meaning on the current page is allowed:
             // up on control enters lyrics; down on lyrics returns to control.
             val verticalAllowed = if (lyricsMode) rawY > 0f else rawY < 0f
-            if (verticalAllowed) {
-                state.offsetY = state.resistedVertical(rawY)
+            // Follow the finger vertically from the very first movement, with the droplet-like
+            // resistance curve. Claiming the gesture (locking out horizontal switching) happens
+            // later; the title must not sit still until the claim threshold and then jump.
+            val verticalActive = verticalAllowed && abs(rawY) > 0f
+            if (verticalActive) {
                 if (!verticalDragStarted) {
                     verticalDragStarted = true
+                    state.verticalActive = true
                     verticalUp = rawY < 0f
                     onVerticalStart(verticalUp)
                 }
+                state.offsetY = state.resistedVertical(rawY)
                 onVerticalProgress(
                     verticalUp,
                     if (verticalUp) state.verticalProgress else state.verticalDownProgress,
                 )
+                // Claim only at the haptic threshold. Before that, a release can still switch
+                // tracks; the hint stays visible (but anchored) until this point.
+                if (!state.verticalLocked && abs(rawY) >= state.verticalThresholdPx) {
+                    state.verticalLocked = true
+                    state.hintSuppressed = true
+                }
             } else {
                 // Swiping the wrong vertical direction on this page is ignored so the
                 // lyrics transition cannot be triggered twice in a row.
                 state.offsetY = 0f
             }
+            // Keep the title following the finger horizontally even after a vertical drag has
+            // claimed the gesture. Only the horizontal *switch* is suppressed, not the visual.
+            state.offsetX = state.resisted(rawX)
         }
     }
 }

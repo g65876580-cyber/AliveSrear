@@ -45,6 +45,14 @@ internal class TrackSwipeState(
     var verticalLocked by mutableStateOf(false)
         internal set
 
+    /** True when the gesture actually committed a track switch; controls hint exit direction. */
+    var hintExitForward by mutableStateOf(false)
+        internal set
+
+    /** Release velocity of the horizontal drag in px/s, used for spring handoff. */
+    var releaseVelocityX by mutableFloatStateOf(0f)
+        internal set
+
     /** Hide the horizontal hint (animated) as soon as a vertical gesture begins. */
     var hintSuppressed by mutableStateOf(false)
         internal set
@@ -142,18 +150,27 @@ internal fun Modifier.playerTrackSwipe(
         var verticalUp = false
         var dragStartMs = 0L
         var lastDragMs = 0L
+        var lastPointerX = 0f
+        var lastPointerTimeMs = 0L
+        var lastVelocityX = 0f
         detectDragGestures(
-            onDragStart = {
+            onDragStart = { start ->
                 rawX = state.offsetX
                 rawY = state.offsetY
                 state.rawOffsetY = 0f
                 verticalDragStarted = false
                 state.verticalLocked = false
+                state.hintExitForward = false
                 state.hintSuppressed = false
                 state.verticalActive = false
                 verticalUp = false
+                state.offsetY = 0f
+                state.releaseVelocityX = 0f
                 dragStartMs = SystemClock.uptimeMillis()
                 lastDragMs = dragStartMs
+                lastPointerX = start.x
+                lastPointerTimeMs = dragStartMs
+                lastVelocityX = 0f
                 state.dragging = true
                 Log.i("[AliveSmusicRear]", "trackSwipe start offsetX=${state.offsetX} offsetY=${state.offsetY}")
             },
@@ -164,6 +181,8 @@ internal fun Modifier.playerTrackSwipe(
                 }
                 state.verticalLocked = false
                 state.rawOffsetY = 0f
+                state.offsetY = 0f
+                state.releaseVelocityX = 0f
                 state.dragging = false
                 state.releaseTick++
             },
@@ -178,6 +197,8 @@ internal fun Modifier.playerTrackSwipe(
                     elapsed <= 260L &&
                     abs(state.rawOffsetY) / elapsed >= state.verticalThresholdPx / 450f
                 Log.i("[AliveSmusicRear]", "trackSwipe end x=$finalX y=$finalY")
+                state.releaseVelocityX = lastVelocityX
+                state.offsetY = 0f
                 state.dragging = false
                 state.releaseTick++
                 if (verticalDragStarted) {
@@ -199,10 +220,15 @@ internal fun Modifier.playerTrackSwipe(
                 // actually claimed the drag. A tiny vertical wobble during a horizontal swipe
                 // still allows the track switch.
                 if (!state.verticalLocked) {
+                    // Left swipe goes to the previous track; right swipe goes to the next.
+                    // Only a release past the track-switch threshold continues the hint
+                    // across the title; a cancelled drag returns it to its origin side.
                     if (finalX <= -state.thresholdPx) {
-                        onNext()
-                    } else if (finalX >= state.thresholdPx) {
+                        state.hintExitForward = true
                         onPrevious()
+                    } else if (finalX >= state.thresholdPx) {
+                        state.hintExitForward = true
+                        onNext()
                     }
                 }
                 state.verticalLocked = false
@@ -212,7 +238,13 @@ internal fun Modifier.playerTrackSwipe(
             change.consume()
             rawX += amount.x
             rawY += amount.y
-            lastDragMs = change.uptimeMillis
+            val pointerTimeMs = change.uptimeMillis
+            val pointerDt = (pointerTimeMs - lastPointerTimeMs).coerceAtLeast(1L)
+            val pointerDx = change.position.x - lastPointerX
+            lastVelocityX = pointerDx / pointerDt * 1000f
+            lastPointerX = change.position.x
+            lastPointerTimeMs = pointerTimeMs
+            lastDragMs = pointerTimeMs
             state.rawOffsetY = rawY
             // Only the direction that has a meaning on the current page is allowed:
             // up on control enters lyrics; down on lyrics returns to control.

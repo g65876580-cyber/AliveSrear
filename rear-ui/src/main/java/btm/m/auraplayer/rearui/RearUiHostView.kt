@@ -32,6 +32,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -120,6 +121,7 @@ class RearUiHostView(
     val model: AuraViewModel,
     isAodMode: Boolean = false,
     onExit: () -> Unit = {},
+    private val onDisposed: () -> Unit = {},
 ) : FrameLayout(hostContext) {
     private val owner = RearUiHostOwner()
     private val uiContext = RearUiResourceContext(hostContext, modulePackage, auraApp)
@@ -169,13 +171,15 @@ class RearUiHostView(
 
     private val fpsTicker = object : Runnable {
         override fun run() {
+            if (!auraApp.rearScreen.state.value.showFps) {
+                lastFpsFrames = drawnFrames
+                return
+            }
             val now = drawnFrames
             val fps = now - lastFpsFrames
             lastFpsFrames = now
-            if (auraApp.rearScreen.state.value.showFps) {
-                val cap = if (requestedFrameRate.isNaN()) "系统" else requestedFrameRate.toInt().toString()
-                fpsView.text = "FPS $fps · 上限 $cap"
-            }
+            val cap = if (requestedFrameRate.isNaN()) "系统" else requestedFrameRate.toInt().toString()
+            fpsView.text = "FPS $fps · 上限 $cap"
             mainHandler.postDelayed(this, 1000L)
         }
     }
@@ -246,7 +250,10 @@ class RearUiHostView(
         super.onAttachedToWindow()
         runCatching { viewTreeObserver.addOnDrawListener(drawCounter) }
         mainHandler.removeCallbacks(fpsTicker)
-        mainHandler.postDelayed(fpsTicker, 1000L)
+        if (auraApp.rearScreen.state.value.showFps) {
+            lastFpsFrames = drawnFrames
+            mainHandler.postDelayed(fpsTicker, 1000L)
+        }
         registerAodListeners()
     }
 
@@ -398,7 +405,7 @@ class RearUiHostView(
                     addAction(Intent.ACTION_DREAMING_STARTED)
                     addAction(Intent.ACTION_DREAMING_STOPPED)
                 },
-                Context.RECEIVER_EXPORTED,
+                Context.RECEIVER_NOT_EXPORTED,
             )
         }
         runCatching {
@@ -454,6 +461,7 @@ class RearUiHostView(
         }
         setBackgroundColor(Color.BLACK)
         owner.create()
+        composeView.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
         composeView.setViewTreeLifecycleOwner(owner)
         composeView.setViewTreeViewModelStoreOwner(owner)
         composeView.setViewTreeSavedStateRegistryOwner(owner)
@@ -478,6 +486,7 @@ class RearUiHostView(
                     RearGestureGate.reset()
                     AppFrameRateCap.set(0)
                     fpsView.visibility = View.GONE
+                    mainHandler.removeCallbacks(fpsTicker)
                     requestedFrameRate = Float.NaN
                 }
             }
@@ -499,6 +508,11 @@ class RearUiHostView(
                     return@LaunchedEffect
                 }
                 fpsView.visibility = if (rearConfig.showFps) View.VISIBLE else View.GONE
+                mainHandler.removeCallbacks(fpsTicker)
+                if (rearConfig.showFps) {
+                    lastFpsFrames = drawnFrames
+                    mainHandler.postDelayed(fpsTicker, 1000L)
+                }
                 val cap = if (physicalAod) {
                     rearConfig.aodFrameRateCap
                 } else {
@@ -545,9 +559,14 @@ class RearUiHostView(
         owner.resume()
     }
 
+    private var disposed = false
+
     /** Call from the main thread after removing this view from its parent. */
     fun dispose() {
+        if (disposed) return
+        disposed = true
         owner.destroy()
+        onDisposed()
     }
 
     private companion object {

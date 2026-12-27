@@ -45,6 +45,8 @@ internal class RearMediaHub(
     private var controller: MediaController? = null
     private var callback: MediaController.Callback? = null
     private var started = false
+    private var hostActive = false
+    private var tickerRunning = false
     private var lastPlaybackState: PlaybackState? = null
     private var currentSongKey: String? = null
     private var currentPackage: String = ""
@@ -92,9 +94,16 @@ internal class RearMediaHub(
 
     private val positionTicker = object : Runnable {
         override fun run() {
+            if (!tickerRunning) return
             updatePosition()
             maybeRetryLyrics()
-            mainHandler.postDelayed(this, 200L)
+            val playing = model.playing || model.playbackRequested
+            val retrying = lyricWaiting || lyricRetryAttempts > 0
+            if (!playing && !retrying) {
+                tickerRunning = false
+                return
+            }
+            mainHandler.postDelayed(this, if (playing) 200L else 500L)
         }
     }
 
@@ -118,7 +127,34 @@ internal class RearMediaHub(
             }
         }
         refresh()
-        mainHandler.postDelayed(positionTicker, 200L)
+        pruneArtworkFiles()
+        syncTicker()
+    }
+
+    private fun shouldTick(): Boolean = started && hostActive &&
+        (model.playing || model.playbackRequested || lyricWaiting || lyricRetryAttempts > 0)
+
+    private fun syncTicker() {
+        if (shouldTick()) {
+            if (!tickerRunning) {
+                tickerRunning = true
+                mainHandler.removeCallbacks(positionTicker)
+                mainHandler.postDelayed(positionTicker, 200L)
+            }
+        } else {
+            tickerRunning = false
+            mainHandler.removeCallbacks(positionTicker)
+        }
+    }
+
+    /**
+     * Stop the media ticker while no rear UI host is mounted, and keep it idle while playback
+     * is paused unless a lyric request/retry still needs to be watched. The host process is a
+     * long-lived system process, so idle wakeups are a continuous cost.
+     */
+    fun setHostActive(active: Boolean) {
+        hostActive = active
+        syncTicker()
     }
 
     private fun refresh() {
@@ -145,6 +181,7 @@ internal class RearMediaHub(
             lastPlaybackState = next.playbackState
             updateMetadata(next.metadata)
             updatePlaybackState(next)
+            syncTicker()
             return
         }
 
@@ -184,6 +221,7 @@ internal class RearMediaHub(
         lastPlaybackState = next.playbackState
         updateMetadata(next.metadata)
         updatePlaybackState(next)
+        syncTicker()
         log("selected session ${next.packageName}")
     }
 
@@ -211,11 +249,14 @@ internal class RearMediaHub(
         val rawArtwork = extractArtworkUri(metadata)
         val rawArtworkIsRemote = rawArtwork.startsWith("http://", ignoreCase = true) ||
             rawArtwork.startsWith("https://", ignoreCase = true)
+        val sameSong = currentSongKey == songKey
+        val previousArtwork = if (sameSong) model.current?.artwork.orEmpty() else ""
+        val cachedArtwork = artworkFileCache[rawArtwork]
         val artworkNow = when {
             bitmap != null -> saveBitmap(songKey, bitmap)
-            rawArtwork.isNotBlank() && !rawArtworkIsRemote ->
-                artworkFileCache[rawArtwork] ?: rawArtwork
-            else -> ""
+            rawArtwork.isNotBlank() && !rawArtworkIsRemote -> cachedArtwork ?: rawArtwork
+            rawArtwork.isNotBlank() -> cachedArtwork ?: previousArtwork
+            else -> previousArtwork
         }
         val song = Song(
             id = songKey.hashCode().toLong(),
@@ -245,6 +286,7 @@ internal class RearMediaHub(
             requestArtwork(songKey, rawArtwork)
         }
         publishLivePreview(force = true)
+        syncTicker()
     }
 
     private fun buildPlainLrc(lines: List<LyricLine>): String {
@@ -328,12 +370,14 @@ internal class RearMediaHub(
         if (lyricRetryAttempts >= LYRIC_MAX_RETRIES) {
             lyricNextRetryAt = Long.MAX_VALUE
             log("lyrics retries exhausted for '$currentTitle'")
+            syncTicker()
             return
         }
         lyricRetryAttempts++
         val delay = lyricRetryDelayMs(lyricRetryAttempts)
         lyricNextRetryAt = SystemClock.elapsedRealtime() + delay
         log("lyrics retry $lyricRetryAttempts/$LYRIC_MAX_RETRIES in ${delay}ms for '$currentTitle'")
+        syncTicker()
     }
 
     /**
@@ -435,6 +479,28 @@ internal class RearMediaHub(
             ?: ""
     }
 
+    /** Keep the cache directory bounded; the LRU map alone never removed old cover files. */
+    private fun pruneArtworkFiles(keep: String? = null) {
+        val dir = context.cacheDir
+        val files = dir.listFiles { file -> file.isFile && file.name.startsWith("rear_art_") }
+            ?: return
+        if (files.size <= ARTWORK_FILE_MAX) return
+        val keepUris = setOfNotNull(
+            keep,
+            model.current?.artwork,
+        )
+        val excess = files.size - ARTWORK_FILE_MAX
+        files.sortedBy { it.lastModified() }
+            .asSequence()
+            .map { file -> file to Uri.fromFile(file).toString() }
+            .filterNot { (_, uri) -> uri in keepUris }
+            .take(excess)
+            .forEach { (file, uri) ->
+                runCatching { file.delete() }
+                artworkFileCache.entries.removeAll { it.value == uri }
+            }
+    }
+
     private fun saveBitmap(songKey: String, bitmap: Bitmap): String {
         val file = File(context.cacheDir, "rear_art_${songKey.hashCode()}.jpg")
         return runCatching {
@@ -491,6 +557,7 @@ internal class RearMediaHub(
         val generation = ++lyricRequestGeneration
         lyricWaiting = true
         lyricRequestStartedAt = SystemClock.elapsedRealtime()
+        syncTicker()
         RearDataClient.fetchLyrics(
             context = context,
             title = title,
@@ -560,6 +627,7 @@ internal class RearMediaHub(
                     lyricNextRetryAt = 0L
                 }
                 publishLivePreview(force = true)
+                syncTicker()
             }
         }
     }
@@ -580,6 +648,7 @@ internal class RearMediaHub(
             if (!lyricWaiting) lyricNextRetryAt = SystemClock.elapsedRealtime()
         }
         publishLivePreview()
+        syncTicker()
     }
 
     private fun updatePosition() {
@@ -620,6 +689,7 @@ internal class RearMediaHub(
         model.lyrics = emptyList()
         model.lyricsLoading = false
         publishLivePreview(force = true)
+        syncTicker()
     }
 
     private fun preferredLyricSourceForPackage(pkg: String): RearLyricSource? = when {
@@ -646,6 +716,7 @@ internal class RearMediaHub(
         private const val LYRIC_MAX_RETRIES = 5
         private const val PREVIEW_PUBLISH_INTERVAL_MS = 500L
         private const val ARTWORK_CACHE_MAX = 48
+        private const val ARTWORK_FILE_MAX = 64
         private const val ARTWORK_FAILURE_MAX = 64
         private const val LYRICS_CACHE_MAX = 32
     }

@@ -542,16 +542,17 @@ internal fun AnimatedPlayerArtwork(
             }
             return@LaunchedEffect
         }
-        // Keep showing the previous cover while the next artwork is being loaded.
+        // Keep showing the previous cover while the next artwork is being loaded. Do not
+        // run the transition until the new bitmap actually arrives; otherwise remote
+        // artwork (which initially has no local file) would skip the blur/fade entirely.
         if (artwork.isBlank()) {
-            previous = current
+            val oldCover = current.ifBlank { previous ?: "" }
+            previous = oldCover
             current = artwork
             currentKey = transitionKey
             pendingArtwork = null
             pendingKey = null
             progress.snapTo(0f)
-            progress.animateTo(1f, transitionSpec)
-            previous = null
             return@LaunchedEffect
         }
         incomingState = 0
@@ -560,13 +561,23 @@ internal fun AnimatedPlayerArtwork(
         val ready = snapshotFlow { incomingState }.first { it != 0 }
         if (ready == 1) {
             if (transitionKey == currentKey) {
-                // Same song, refined artwork URI (e.g. resolved local cache file): swap it in
-                // without replaying the cover transition a second time.
                 pendingArtwork = null
                 pendingKey = null
-                previous = null
-                current = artwork
-                progress.snapTo(1f)
+                if (previous != null && previous != artwork) {
+                    // New artwork arrived after the transition key changed (common for
+                    // remote artwork resolved by RearMediaHub): animate now that the bitmap
+                    // is actually available.
+                    current = artwork
+                    progress.snapTo(0f)
+                    progress.animateTo(1f, transitionSpec)
+                    previous = null
+                } else {
+                    // Same song, refined artwork URI (e.g. resolved local cache file): swap it in
+                    // without replaying the cover transition a second time.
+                    previous = null
+                    current = artwork
+                    progress.snapTo(1f)
+                }
             } else {
                 previous = current
                 current = artwork

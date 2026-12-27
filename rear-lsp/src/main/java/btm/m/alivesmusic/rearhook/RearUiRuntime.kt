@@ -14,15 +14,22 @@ internal object RearUiRuntime {
     private var model: AuraViewModel? = null
     private var mediaHub: RearMediaHub? = null
     private var settingsBridge: RearSettingsBridge? = null
+    private var activeHosts = 0
 
     fun hostView(context: Context): RearUiHostView {
         ensure(context)
         settingsBridge?.reload()
+        activeHosts++
+        mediaHub?.setHostActive(true)
         return RearUiHostView(
             hostContext = context,
             modulePackage = MODULE_PACKAGE,
             auraApp = aurApp(),
             model = model(),
+            onDisposed = {
+                activeHosts = (activeHosts - 1).coerceAtLeast(0)
+                if (activeHosts == 0) mediaHub?.setHostActive(false)
+            },
         )
     }
 

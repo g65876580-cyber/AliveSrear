@@ -1248,8 +1248,15 @@ private fun MainSettingsPage(
                             accent = BadgeGreen,
                         ) { checked -> persistRear { it.copy(swipeTracks = checked) } }
                         SettingsSwitchPreference(
+                            title = "震动反馈",
+                            summary = "总开关：播放/暂停、切歌按钮、滑动切歌和音量按钮的震动；关闭后全部不震动",
+                            checked = rearConfig.hapticFeedbackEnabled,
+                            icon = ImageVector.vectorResource(R.drawable.ic_rear_swap_horiz),
+                            accent = BadgePurple,
+                        ) { checked -> persistRear { it.copy(hapticFeedbackEnabled = checked) } }
+                        SettingsSwitchPreference(
                             title = "滑动切歌震动",
-                            summary = "滑过切歌阈值时震动一次提示，可单独关闭",
+                            summary = "仅在总开关开启时生效；滑过切歌阈值时震动一次提示",
                             checked = rearConfig.swipeTracksHaptic,
                             icon = ImageVector.vectorResource(R.drawable.ic_rear_swap_horiz),
                             accent = BadgePurple,

@@ -206,7 +206,7 @@ import kotlin.math.roundToInt
 
 internal val PreferencePadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
 internal val FrameRateCapOptions = listOf(0, 1, 5, 10, 15, 24, 30, 45, 60, 90, 120)
-internal const val MODULE_VERSION = "0.3.0"
+internal const val MODULE_VERSION = "1.0.0"
 internal const val LYRIC_OFFSET_STEP_MS = 50
 
 internal val BadgePurple = Color(0xFF7464FC)

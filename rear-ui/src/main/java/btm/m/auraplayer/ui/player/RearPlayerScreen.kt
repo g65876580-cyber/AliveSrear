@@ -16,6 +16,14 @@ import android.view.RoundedCorner
 import android.view.WindowInsets
 import android.widget.FrameLayout
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -71,6 +79,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -84,6 +93,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -143,6 +153,9 @@ import btm.m.auraplayer.rear.REAR_AOD_SCALE_MAX
 import btm.m.auraplayer.rear.REAR_AOD_SCALE_MIN
 import btm.m.auraplayer.rear.REAR_BATTERY_OFFSET_LIMIT
 import btm.m.auraplayer.rear.RearColorMode
+import btm.m.auraplayer.playback.TokyoSceneLandmark
+import btm.m.auraplayer.playback.LyricTheme
+import btm.m.auraplayer.rear.RearScreenConfig
 import btm.m.auraplayer.rear.RearScreenOffPage
 import btm.m.auraplayer.rear.LocalRearSafeInsetsOverride
 import btm.m.auraplayer.rear.REAR_UI_SCALE_MAX
@@ -194,6 +207,7 @@ fun RearPlayerScreen(
     onLyricsPageChanged: (Boolean) -> Unit = {},
     onAodDrag: ((RearAodComponent, Float, Float) -> Unit)? = null,
     playerPackage: String = "",
+    onTutorialRegion: ((String, Rect) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as AuraApplication
@@ -251,6 +265,8 @@ fun RearPlayerScreen(
     val previewMode = LocalRearUiPreviewMode.current
     val previewModeChange = LocalRearUiPreviewModeChange.current
     var rearLyricsMode by rememberSaveable { mutableStateOf(false) }
+    val coverTapScope = rememberCoroutineScope()
+    var coverTapGeneration by remember { mutableIntStateOf(0) }
     fun setRearLyricsMode(enabled: Boolean) {
         rearLyricsMode = enabled
         if (previewMode != null) {
@@ -402,6 +418,15 @@ fun RearPlayerScreen(
     }
 
     val trackSwipeState = rememberTrackSwipeState()
+    var titleSwitchDirection by remember { mutableIntStateOf(1) }
+    val switchNext: () -> Unit = {
+        titleSwitchDirection = 1
+        model.next()
+    }
+    val switchPrevious: () -> Unit = {
+        titleSwitchDirection = -1
+        model.previous()
+    }
     LaunchedEffect(trackSwipeState.dragging) {
         if (!trackSwipeState.dragging) hintAnchorY = null
     }
@@ -673,246 +698,29 @@ fun RearPlayerScreen(
 
             // Controls layer: progress slider + [Prev, Play/Pause, Next] (+ inline volume)
             if (controlsAlpha > 0.01f) {
-                val activePlaying = model.playing || model.playbackRequested
-                var scrubbing by remember { mutableStateOf(false) }
-                var scrubFraction by remember { mutableFloatStateOf(0f) }
-                val safeDuration = model.duration.coerceAtLeast(1L)
-                val progressFraction = if (scrubbing) {
-                    scrubFraction
-                } else {
-                    (model.position.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
-                }
-                val displayPositionMs = if (scrubbing) {
-                    (scrubFraction * safeDuration).toLong().coerceIn(0L, safeDuration)
-                } else {
-                    model.position.coerceIn(0L, safeDuration)
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .graphicsLayer { alpha = controlsAlpha }
-                        .then(
-                            if (controlsBlur > 0.2.dp) {
-                                Modifier.blur(controlsBlur, BlurredEdgeTreatment.Unbounded)
-                            } else {
-                                Modifier
-                            },
-                        )
-                        .padding(top = infoTopPaddingInControl),
-                    horizontalAlignment = Alignment.Start,
-                    verticalArrangement = Arrangement.spacedBy(bandGap),
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    when {
-                        resolvedAppearance.theme == PlayerTheme.MATERIAL && expressiveColors != null -> {
-                            MaterialWavyProgressSlider(
-                                value = progressFraction,
-                                playing = activePlaying,
-                                label = tr("seek_position", "播放进度"),
-                                activeColor = expressiveColors.primary,
-                                trackColor = expressiveColors.surfaceContainerHighest.copy(alpha = if (expressiveColors.dark) 0.55f else 0.85f),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(sliderHeight),
-                                onChange = {
-                                    scrubbing = true
-                                    scrubFraction = it
-                                },
-                                onFinished = {
-                                    model.seekTo((scrubFraction * safeDuration).toLong())
-                                    scrubbing = false
-                                },
-                            )
-                        }
-                        resolvedAppearance.theme == PlayerTheme.ONE && oneUiColors != null -> {
-                            OneUiPlayerProgressSlider(
-                                value = progressFraction,
-                                label = tr("seek_position", "播放进度"),
-                                colors = oneUiColors,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(sliderHeight),
-                                onChange = {
-                                    scrubbing = true
-                                    scrubFraction = it
-                                },
-                                onFinished = {
-                                    model.seekTo((scrubFraction * safeDuration).toLong())
-                                    scrubbing = false
-                                },
-                            )
-                        }
-                        else -> {
-                            RearPillSlider(
-                                value = progressFraction,
-                                activeColor = ink,
-                                trackColor = ink.copy(alpha = 0.26f),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(sliderHeight),
-                                onChange = {
-                                    scrubbing = true
-                                    scrubFraction = it
-                                },
-                                onFinished = {
-                                    model.seekTo((scrubFraction * safeDuration).toLong())
-                                    scrubbing = false
-                                },
-                            )
-                        }
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(timeLabelHeight),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        val timeSize = if (compact) 9.sp else 10.sp
-                        Text(
-                            text = formatPlaybackTime(displayPositionMs),
-                            color = subInk.copy(alpha = 0.86f),
-                            fontSize = timeSize,
-                            lineHeight = timeLabelHeight.value.sp,
-                            maxLines = 1,
-                        )
-                        Text(
-                            text = formatPlaybackTime(safeDuration),
-                            color = subInk.copy(alpha = 0.66f),
-                            fontSize = timeSize,
-                            lineHeight = timeLabelHeight.value.sp,
-                            maxLines = 1,
-                        )
-                    }
-                    }
-
-                    val inlineVolumeWidth = (contentWidth * 0.30f).coerceIn(72.dp, 120.dp)
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        when {
-                            resolvedAppearance.theme == PlayerTheme.MATERIAL && expressiveColors != null -> {
-                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                                    MaterialExpressiveTransportButton(
-                                        icon = R.drawable.ic_player_previous,
-                                        label = tr("previous_track", "上一首"),
-                                        containerColor = expressiveColors.surfaceContainerHigh,
-                                        contentColor = expressiveColors.iconInk,
-                                        width = touchSize,
-                                        height = touchSize,
-                                        iconSize = iconSize,
-                                        onClick = model::previous,
-                                    )
-                                }
-                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                                    MaterialExpressivePlayPauseButton(
-                                        playing = activePlaying,
-                                        label = tr("play_pause", "播放/暂停"),
-                                        colors = expressiveColors,
-                                        touchHeight = touchSize + 2.dp,
-                                        pausedWidth = touchSize + 10.dp,
-                                        playingWidth = touchSize + 14.dp,
-                                        iconSize = iconSize + 3.dp,
-                                        onClick = model::togglePlayback,
-                                    )
-                                }
-                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                                    MaterialExpressiveTransportButton(
-                                        icon = R.drawable.ic_player_next,
-                                        label = tr("next_track", "下一首"),
-                                        containerColor = expressiveColors.surfaceContainerHigh,
-                                        contentColor = expressiveColors.iconInk,
-                                        width = touchSize,
-                                        height = touchSize,
-                                        iconSize = iconSize,
-                                        onClick = model::next,
-                                    )
-                                }
-                            }
-                            resolvedAppearance.theme == PlayerTheme.ONE && oneUiColors != null -> {
-                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                                    OneUiPlayerTransportButton(
-                                        icon = R.drawable.ic_player_previous,
-                                        label = tr("previous_track", "上一首"),
-                                        colors = oneUiColors,
-                                        touchSize = touchSize,
-                                        iconSize = iconSize,
-                                        onClick = model::previous,
-                                    )
-                                }
-                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                                    OneUiPlayerPlayPauseButton(
-                                        playing = activePlaying,
-                                        label = tr("play_pause", "播放/暂停"),
-                                        colors = oneUiColors,
-                                        touchSize = touchSize + 2.dp,
-                                        iconSize = iconSize + 3.dp,
-                                        onClick = model::togglePlayback,
-                                    )
-                                }
-                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                                    OneUiPlayerTransportButton(
-                                        icon = R.drawable.ic_player_next,
-                                        label = tr("next_track", "下一首"),
-                                        colors = oneUiColors,
-                                        touchSize = touchSize,
-                                        iconSize = iconSize,
-                                        onClick = model::next,
-                                    )
-                                }
-                            }
-                            else -> {
-                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                                    RearCircleIconButton(
-                                        icon = R.drawable.ic_player_previous,
-                                        label = tr("previous_track", "上一首"),
-                                        tint = ink,
-                                        containerColor = ink.copy(alpha = 0.12f),
-                                        touchSize = touchSize,
-                                        iconSize = iconSize,
-                                        onClick = model::previous,
-                                    )
-                                }
-                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                                    RearCircleIconButton(
-                                        icon = if (activePlaying) R.drawable.ic_player_pause else R.drawable.ic_player_play,
-                                        label = tr("play_pause", "播放/暂停"),
-                                        tint = ink,
-                                        containerColor = ink.copy(alpha = 0.22f),
-                                        touchSize = touchSize + 4.dp,
-                                        iconSize = iconSize + 3.dp,
-                                        onClick = model::togglePlayback,
-                                    )
-                                }
-                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                                    RearCircleIconButton(
-                                        icon = R.drawable.ic_player_next,
-                                        label = tr("next_track", "下一首"),
-                                        tint = ink,
-                                        containerColor = ink.copy(alpha = 0.12f),
-                                        touchSize = touchSize,
-                                        iconSize = iconSize,
-                                        onClick = model::next,
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    if (showBottomVolume) {
-                        RearVolumeBar(
-                            ink = ink,
-                            subInk = subInk,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(20.dp),
-                        )
-                    }
-
-                }
+                RearControlsLayer(
+                    model = model,
+                    theme = resolvedAppearance.theme,
+                    expressiveColors = expressiveColors,
+                    oneUiColors = oneUiColors,
+                    controlsAlpha = controlsAlpha,
+                    controlsBlur = controlsBlur,
+                    infoTopPaddingInControl = infoTopPaddingInControl,
+                    bandGap = bandGap,
+                    ink = ink,
+                    subInk = subInk,
+                    sliderHeight = sliderHeight,
+                    timeLabelHeight = timeLabelHeight,
+                    compact = compact,
+                    contentWidth = contentWidth,
+                    touchSize = touchSize,
+                    iconSize = iconSize,
+                    showBottomVolume = showBottomVolume,
+                    hapticEnabled = rearConfig.hapticFeedbackEnabled,
+                    switchNext = switchNext,
+                    switchPrevious = switchPrevious,
+                    onTutorialRegion = onTutorialRegion,
+                )
             }
 
             if (controlsAlpha > 0.01f && showTopVolume) {
@@ -924,6 +732,7 @@ fun RearPlayerScreen(
                 RearVolumeBar(
                     ink = ink,
                     subInk = subInk,
+                    hapticEnabled = rearConfig.hapticFeedbackEnabled,
                     modifier = Modifier
                         .offset { IntOffset(topVolX.roundToPx(), topVolY.roundToPx()) }
                         .width(topVolWidth)
@@ -939,76 +748,21 @@ fun RearPlayerScreen(
                 )
             }
             // Lyrics layer, flush left-aligned with info & blurred/faded on mode switch
-            val gestureDensity = LocalDensity.current
-            val gestureSideInsetPx = with(gestureDensity) { 32.dp.toPx() }
-            val gestureBottomInsetPx = with(gestureDensity) { 26.dp.toPx() }
-            if (lyricsAlpha > 0.01f) {
-                DisposableEffect(Unit) {
-                    onDispose { RearGestureGate.clearLyricsRegion() }
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            alpha = lyricsAlpha
-                            translationY = (1f - lyricsProgress.coerceIn(0f, 1f)) * 16.dp.toPx()
-                        }
-                        .then(
-                            if (lyricsBlur > 0.2.dp) {
-                                Modifier.blur(lyricsBlur, BlurredEdgeTreatment.Unbounded)
-                            } else {
-                                Modifier
-                            },
-                        )
-                        .padding(top = lyricsTopPadding)
-                        .onGloballyPositioned { coordinates ->
-                            val bounds = coordinates.boundsInWindow()
-                            RearGestureGate.setLyricsRegion(
-                                RectF(
-                                    bounds.left + gestureSideInsetPx,
-                                    bounds.top,
-                                    bounds.right - gestureSideInsetPx,
-                                    bounds.bottom - gestureBottomInsetPx,
-                                ),
-                            )
-                        },
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    if (model.lyrics.isEmpty()) {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            Text(
-                                text = if (model.lyricsLoading) tr("lyrics_loading", "正在加载歌词…") else tr("lyrics_empty", "暂无歌词"),
-                                color = subInk,
-                                fontSize = 13.sp,
-                            )
-                        }
-                    } else {
-                        RearEmbeddedLyricView(
-                            lyrics = model.lyrics,
-                            position = model.position,
-                            playing = model.playing,
-                            showTranslation = rearConfig.showTranslation,
-                            showPronunciation = rearConfig.showPronunciation,
-                            lyricScale = rearConfig.lyricSize.scale,
-                            lineSpacingMultiplier = rearConfig.lyricSpacing.multiplier,
-                            lyricOffsetMs = rearConfig.lyricOffsetMs,
-                            allowParentHorizontalSwipe = rearConfig.swipeTracks,
-                            customTypeface = lyricFont,
-                            lyricsInteractive = displayMode == RearDisplayMode.LYRICS,
-                            lyricTheme = resolvedAppearance.lyricTheme,
-                            tokyoLandmark = resolvedAppearance.tokyoSceneLandmark,
-                            lyricBlurEnabled = rearConfig.lyricBlurEnabled,
-                            lyricBlurStrength = rearConfig.lyricBlurStrength,
-                            ink = ink,
-                            onSeek = model::seekTo,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                }
-            }
+            RearLyricsLayer(
+                model = model,
+                lyricsAlpha = lyricsAlpha,
+                lyricsProgress = lyricsProgress,
+                lyricsBlur = lyricsBlur,
+                lyricsTopPadding = lyricsTopPadding,
+                ink = ink,
+                subInk = subInk,
+                rearConfig = rearConfig,
+                lyricFont = lyricFont,
+                displayMode = displayMode,
+                lyricTheme = resolvedAppearance.lyricTheme,
+                tokyoLandmark = resolvedAppearance.tokyoSceneLandmark,
+                allowParentHorizontalSwipe = rearConfig.swipeTracks,
+            )
 
             val coverShape = RoundedCornerShape(coverCorner)
             val adaptIrregular = LocalAdaptIrregularCovers.current && song.artwork.isNotBlank()
@@ -1021,6 +775,7 @@ fun RearPlayerScreen(
                     .zIndex(1f)
                     .offset { IntOffset(coverX.roundToPx(), coverY.roundToPx()) }
                     .size(coverSize)
+                    .onGloballyPositioned { onTutorialRegion?.invoke("cover", it.boundsInWindow()) }
                     .aodPreviewDrag(aodDragEnabled, aodWidthPx, aodHeightPx) { dx, dy ->
                         latestAodDrag.value?.invoke(RearAodComponent.COVER, dx, dy)
                     },
@@ -1034,7 +789,21 @@ fun RearPlayerScreen(
                             indication = null,
                             enabled = displayMode != RearDisplayMode.AOD,
                             role = Role.Button,
-                            onClick = { setRearLyricsMode(!rearLyricsMode) },
+                            onClick = {
+                                val generation = ++coverTapGeneration
+                                val sleepGeneration =
+                                    RearGestureGate.currentDoubleTapSleepGeneration()
+                                coverTapScope.launch {
+                                    // Delay the page switch so a double-tap-to-sleep does not
+                                    // also toggle control/lyrics on its first tap.
+                                    delay(COVER_TAP_SWITCH_DELAY_MS)
+                                    if (generation == coverTapGeneration &&
+                                        RearGestureGate.currentDoubleTapSleepGeneration() == sleepGeneration
+                                    ) {
+                                        setRearLyricsMode(!rearLyricsMode)
+                                    }
+                                }
+                            },
                         )
                         .semantics { contentDescription = tr("lyrics", "歌词") },
                 ) {
@@ -1152,7 +921,9 @@ fun RearPlayerScreen(
             } else {
                 0.dp
             }
+            val gestureDensity = LocalDensity.current
             RearTitleHeader(
+                trackKey = song.id.toString(),
                 title = song.title,
                 artist = song.artist,
                 titleSize = (13.5f * infoTextScale).sp,
@@ -1163,10 +934,11 @@ fun RearPlayerScreen(
                 artistColor = subInk,
                 displayMode = displayMode,
                 swipeEnabled = rearConfig.swipeTracks && displayMode != RearDisplayMode.AOD,
-                swipeHapticEnabled = rearConfig.swipeTracksHaptic,
+                swipeHapticEnabled = rearConfig.hapticFeedbackEnabled && rearConfig.swipeTracksHaptic,
                 swipeState = trackSwipeState,
-                onNext = model::next,
-                onPrevious = model::previous,
+                switchDirection = titleSwitchDirection,
+                onNext = switchNext,
+                onPrevious = switchPrevious,
                 onVerticalDragStart = { up ->
                     lyricsDragActive = true
                     hintAnchorY = if (displayMode == RearDisplayMode.LYRICS) 3.dp else controlInfoY
@@ -1199,6 +971,7 @@ fun RearPlayerScreen(
                         )
                     }
                     .width(headerWidth)
+                    .onGloballyPositioned { onTutorialRegion?.invoke("title", it.boundsInWindow()) }
                     .aodPreviewDrag(aodDragEnabled, aodWidthPx, aodHeightPx) { dx, dy ->
                         latestAodDrag.value?.invoke(RearAodComponent.INFO, dx, dy)
                     },
@@ -1423,15 +1196,10 @@ private fun Modifier.aodPreviewDrag(
 private fun Modifier.titleSwipeVisual(
     enabled: Boolean,
     offsetX: Float,
-    offsetY: Float,
-    progress: Float,
-    verticalProgress: Float,
-    blurVertical: Boolean = true,
     transitionBlur: Dp = 0.dp,
 ): Modifier {
     if (!enabled) return this
-    return offset { IntOffset(offsetX.roundToInt(), offsetY.roundToInt()) }.graphicsLayer {
-        alpha = 1f
+    return offset { IntOffset(offsetX.roundToInt(), 0) }.graphicsLayer {
         val blurPx = transitionBlur.toPx()
         renderEffect = if (blurPx > 0.1f) {
             BlurEffect(blurPx, blurPx, TileMode.Decal)
@@ -1443,7 +1211,385 @@ private fun Modifier.titleSwipeVisual(
 
 
 @Composable
+private fun RearControlsLayer(
+    model: AuraViewModel,
+    theme: PlayerTheme,
+    expressiveColors: PlayerExpressiveColors?,
+    oneUiColors: PlayerOneUiColors?,
+    controlsAlpha: Float,
+    controlsBlur: Dp,
+    infoTopPaddingInControl: Dp,
+    bandGap: Dp,
+    ink: Color,
+    subInk: Color,
+    sliderHeight: Dp,
+    timeLabelHeight: Dp,
+    compact: Boolean,
+    contentWidth: Dp,
+    touchSize: Dp,
+    iconSize: Dp,
+    showBottomVolume: Boolean,
+    hapticEnabled: Boolean,
+    switchNext: () -> Unit,
+    switchPrevious: () -> Unit,
+    onTutorialRegion: ((String, Rect) -> Unit)?,
+) {
+    val haptics = LocalHapticFeedback.current
+    val onPlayPause: () -> Unit = {
+        if (hapticEnabled) {
+            haptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
+        }
+        model.togglePlayback()
+    }
+    val onNextClick: () -> Unit = {
+        if (hapticEnabled) {
+            haptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
+        }
+        switchNext()
+    }
+    val onPreviousClick: () -> Unit = {
+        if (hapticEnabled) {
+            haptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
+        }
+        switchPrevious()
+    }
+
+
+                val activePlaying = model.playing || model.playbackRequested
+                var scrubbing by remember { mutableStateOf(false) }
+                var scrubFraction by remember { mutableFloatStateOf(0f) }
+                val safeDuration = model.duration.coerceAtLeast(1L)
+                val progressFraction = if (scrubbing) {
+                    scrubFraction
+                } else {
+                    (model.position.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+                }
+                val displayPositionMs = if (scrubbing) {
+                    (scrubFraction * safeDuration).toLong().coerceIn(0L, safeDuration)
+                } else {
+                    model.position.coerceIn(0L, safeDuration)
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer { alpha = controlsAlpha }
+                        .then(
+                            if (controlsBlur > 0.2.dp) {
+                                Modifier.blur(controlsBlur, BlurredEdgeTreatment.Unbounded)
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .padding(top = infoTopPaddingInControl)
+                        .onGloballyPositioned { onTutorialRegion?.invoke("controls", it.boundsInWindow()) },
+                    horizontalAlignment = Alignment.Start,
+                    verticalArrangement = Arrangement.spacedBy(bandGap),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    when {
+                        theme == PlayerTheme.MATERIAL && expressiveColors != null -> {
+                            MaterialWavyProgressSlider(
+                                value = progressFraction,
+                                playing = activePlaying,
+                                label = tr("seek_position", "播放进度"),
+                                activeColor = expressiveColors.primary,
+                                trackColor = expressiveColors.surfaceContainerHighest.copy(alpha = if (expressiveColors.dark) 0.55f else 0.85f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(sliderHeight),
+                                onChange = {
+                                    scrubbing = true
+                                    scrubFraction = it
+                                },
+                                onFinished = {
+                                    model.seekTo((scrubFraction * safeDuration).toLong())
+                                    scrubbing = false
+                                },
+                            )
+                        }
+                        theme == PlayerTheme.ONE && oneUiColors != null -> {
+                            OneUiPlayerProgressSlider(
+                                value = progressFraction,
+                                label = tr("seek_position", "播放进度"),
+                                colors = oneUiColors,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(sliderHeight),
+                                onChange = {
+                                    scrubbing = true
+                                    scrubFraction = it
+                                },
+                                onFinished = {
+                                    model.seekTo((scrubFraction * safeDuration).toLong())
+                                    scrubbing = false
+                                },
+                            )
+                        }
+                        else -> {
+                            RearPillSlider(
+                                value = progressFraction,
+                                activeColor = ink,
+                                trackColor = ink.copy(alpha = 0.26f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(sliderHeight),
+                                onChange = {
+                                    scrubbing = true
+                                    scrubFraction = it
+                                },
+                                onFinished = {
+                                    model.seekTo((scrubFraction * safeDuration).toLong())
+                                    scrubbing = false
+                                },
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(timeLabelHeight),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val timeSize = if (compact) 9.sp else 10.sp
+                        Text(
+                            text = formatPlaybackTime(displayPositionMs),
+                            color = subInk.copy(alpha = 0.86f),
+                            fontSize = timeSize,
+                            lineHeight = timeLabelHeight.value.sp,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = formatPlaybackTime(safeDuration),
+                            color = subInk.copy(alpha = 0.66f),
+                            fontSize = timeSize,
+                            lineHeight = timeLabelHeight.value.sp,
+                            maxLines = 1,
+                        )
+                    }
+                    }
+
+                    val inlineVolumeWidth = (contentWidth * 0.30f).coerceIn(72.dp, 120.dp)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        when {
+                            theme == PlayerTheme.MATERIAL && expressiveColors != null -> {
+                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                    MaterialExpressiveTransportButton(
+                                        icon = R.drawable.ic_player_previous,
+                                        label = tr("previous_track", "上一首"),
+                                        containerColor = expressiveColors.surfaceContainerHigh,
+                                        contentColor = expressiveColors.iconInk,
+                                        width = touchSize,
+                                        height = touchSize,
+                                        iconSize = iconSize,
+                                        onClick = onPreviousClick,
+                                    )
+                                }
+                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                    MaterialExpressivePlayPauseButton(
+                                        playing = activePlaying,
+                                        label = tr("play_pause", "播放/暂停"),
+                                        colors = expressiveColors,
+                                        touchHeight = touchSize + 2.dp,
+                                        pausedWidth = touchSize + 10.dp,
+                                        playingWidth = touchSize + 14.dp,
+                                        iconSize = iconSize + 3.dp,
+                                        onClick = onPlayPause,
+                                    )
+                                }
+                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                    MaterialExpressiveTransportButton(
+                                        icon = R.drawable.ic_player_next,
+                                        label = tr("next_track", "下一首"),
+                                        containerColor = expressiveColors.surfaceContainerHigh,
+                                        contentColor = expressiveColors.iconInk,
+                                        width = touchSize,
+                                        height = touchSize,
+                                        iconSize = iconSize,
+                                        onClick = onNextClick,
+                                    )
+                                }
+                            }
+                            theme == PlayerTheme.ONE && oneUiColors != null -> {
+                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                    OneUiPlayerTransportButton(
+                                        icon = R.drawable.ic_player_previous,
+                                        label = tr("previous_track", "上一首"),
+                                        colors = oneUiColors,
+                                        touchSize = touchSize,
+                                        iconSize = iconSize,
+                                        onClick = onPreviousClick,
+                                    )
+                                }
+                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                    OneUiPlayerPlayPauseButton(
+                                        playing = activePlaying,
+                                        label = tr("play_pause", "播放/暂停"),
+                                        colors = oneUiColors,
+                                        touchSize = touchSize + 2.dp,
+                                        iconSize = iconSize + 3.dp,
+                                        onClick = onPlayPause,
+                                    )
+                                }
+                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                    OneUiPlayerTransportButton(
+                                        icon = R.drawable.ic_player_next,
+                                        label = tr("next_track", "下一首"),
+                                        colors = oneUiColors,
+                                        touchSize = touchSize,
+                                        iconSize = iconSize,
+                                        onClick = onNextClick,
+                                    )
+                                }
+                            }
+                            else -> {
+                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                    RearCircleIconButton(
+                                        icon = R.drawable.ic_player_previous,
+                                        label = tr("previous_track", "上一首"),
+                                        tint = ink,
+                                        containerColor = ink.copy(alpha = 0.12f),
+                                        touchSize = touchSize,
+                                        iconSize = iconSize,
+                                        onClick = onPreviousClick,
+                                    )
+                                }
+                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                    RearCircleIconButton(
+                                        icon = if (activePlaying) R.drawable.ic_player_pause else R.drawable.ic_player_play,
+                                        label = tr("play_pause", "播放/暂停"),
+                                        tint = ink,
+                                        containerColor = ink.copy(alpha = 0.22f),
+                                        touchSize = touchSize + 4.dp,
+                                        iconSize = iconSize + 3.dp,
+                                        onClick = onPlayPause,
+                                    )
+                                }
+                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                    RearCircleIconButton(
+                                        icon = R.drawable.ic_player_next,
+                                        label = tr("next_track", "下一首"),
+                                        tint = ink,
+                                        containerColor = ink.copy(alpha = 0.12f),
+                                        touchSize = touchSize,
+                                        iconSize = iconSize,
+                                        onClick = onNextClick,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (showBottomVolume) {
+                        RearVolumeBar(
+                            ink = ink,
+                            subInk = subInk,
+                            hapticEnabled = hapticEnabled,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(20.dp),
+                        )
+                    }
+
+                }
+            }
+
+@Composable
+private fun RearLyricsLayer(
+    model: AuraViewModel,
+    lyricsAlpha: Float,
+    lyricsProgress: Float,
+    lyricsBlur: Dp,
+    lyricsTopPadding: Dp,
+    ink: Color,
+    subInk: Color,
+    rearConfig: RearScreenConfig,
+    lyricFont: Typeface?,
+    displayMode: RearDisplayMode,
+    lyricTheme: LyricTheme,
+    tokyoLandmark: TokyoSceneLandmark,
+    allowParentHorizontalSwipe: Boolean,
+) {
+    if (lyricsAlpha <= 0.01f) return
+    val gestureDensity = LocalDensity.current
+    val gestureSideInsetPx = with(gestureDensity) { 32.dp.toPx() }
+    val gestureBottomInsetPx = with(gestureDensity) { 26.dp.toPx() }
+
+                DisposableEffect(Unit) {
+                    onDispose { RearGestureGate.clearLyricsRegion() }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            alpha = lyricsAlpha
+                            translationY = (1f - lyricsProgress.coerceIn(0f, 1f)) * 16.dp.toPx()
+                        }
+                        .then(
+                            if (lyricsBlur > 0.2.dp) {
+                                Modifier.blur(lyricsBlur, BlurredEdgeTreatment.Unbounded)
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .padding(top = lyricsTopPadding)
+                        .onGloballyPositioned { coordinates ->
+                            val bounds = coordinates.boundsInWindow()
+                            RearGestureGate.setLyricsRegion(
+                                RectF(
+                                    bounds.left + gestureSideInsetPx,
+                                    bounds.top,
+                                    bounds.right - gestureSideInsetPx,
+                                    bounds.bottom - gestureBottomInsetPx,
+                                ),
+                            )
+                        },
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (model.lyrics.isEmpty()) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            Text(
+                                text = if (model.lyricsLoading) tr("lyrics_loading", "正在加载歌词…") else tr("lyrics_empty", "暂无歌词"),
+                                color = subInk,
+                                fontSize = 13.sp,
+                            )
+                        }
+                    } else {
+                        RearEmbeddedLyricView(
+                            lyrics = model.lyrics,
+                            position = model.position,
+                            playing = model.playing,
+                            showTranslation = rearConfig.showTranslation,
+                            showPronunciation = rearConfig.showPronunciation,
+                            lyricScale = rearConfig.lyricSize.scale,
+                            lineSpacingMultiplier = rearConfig.lyricSpacing.multiplier,
+                            lyricOffsetMs = rearConfig.lyricOffsetMs,
+                            allowParentHorizontalSwipe = allowParentHorizontalSwipe,
+                            customTypeface = lyricFont,
+                            lyricsInteractive = displayMode == RearDisplayMode.LYRICS,
+                            lyricTheme = lyricTheme,
+                            tokyoLandmark = tokyoLandmark,
+                            lyricBlurEnabled = rearConfig.lyricBlurEnabled,
+                            lyricBlurStrength = rearConfig.lyricBlurStrength,
+                            ink = ink,
+                            onSeek = model::seekTo,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+            }
+
+@Composable
 private fun RearTitleHeader(
+    trackKey: String,
     title: String,
     artist: String,
     titleSize: TextUnit,
@@ -1456,6 +1602,7 @@ private fun RearTitleHeader(
     swipeEnabled: Boolean,
     swipeHapticEnabled: Boolean,
     swipeState: TrackSwipeState,
+    switchDirection: Int,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
     onVerticalDragStart: (up: Boolean) -> Unit,
@@ -1468,54 +1615,42 @@ private fun RearTitleHeader(
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalHapticFeedback.current
-    var verticalHapticFired by remember { mutableStateOf(false) }
+    var verticalPastThreshold by remember { mutableStateOf(false) }
     LaunchedEffect(swipeState.dragging) {
-        if (swipeState.dragging) verticalHapticFired = false
+        if (!swipeState.dragging) verticalPastThreshold = false
     }
-    LaunchedEffect(swipeState.dragging, swipeState.pastVerticalThreshold) {
-        if (swipeState.dragging && swipeState.verticalLocked && !verticalHapticFired &&
-            swipeState.pastVerticalThreshold
-        ) {
-            verticalHapticFired = true
-            if (swipeHapticEnabled) {
-                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-            }
+    LaunchedEffect(
+        swipeState.dragging,
+        swipeState.verticalLocked,
+        swipeState.pastVerticalThreshold,
+        swipeState.pastVerticalDownThreshold,
+    ) {
+        if (!swipeState.dragging) return@LaunchedEffect
+        val past = swipeState.verticalLocked &&
+            (swipeState.pastVerticalThreshold || swipeState.pastVerticalDownThreshold)
+        // Fire on every threshold crossing, so sliding back and forth across the
+        // critical point vibrates each time.
+        if (past && !verticalPastThreshold && swipeHapticEnabled) {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         }
+        verticalPastThreshold = past
     }
     LaunchedEffect(swipeState.dragging, swipeState.releaseTick) {
         if (!swipeState.dragging && swipeState.releaseTick > 0) {
             val startX = swipeState.offsetX
-            val startY = swipeState.offsetY
-            if (startX != 0f || startY != 0f) {
+            if (startX != 0f) {
                 val animX = Animatable(startX)
-                val animY = Animatable(startY)
-                launch {
-                    animX.animateTo(
-                        targetValue = 0f,
-                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
-                    ) {
-                        swipeState.offsetX = value
-                    }
-                }
-                launch {
-                    animY.animateTo(
-                        targetValue = 0f,
-                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
-                    ) {
-                        swipeState.offsetY = value
-                    }
+                animX.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+                    initialVelocity = swipeState.releaseVelocityX,
+                ) {
+                    swipeState.offsetX = value
                 }
             }
         }
     }
     val swipeOffsetX = if (swipeEnabled) swipeState.offsetX else 0f
-    val swipeOffsetY = if (swipeEnabled) swipeState.offsetY else 0f
-    val swipeProgress = if (swipeEnabled) swipeState.progress else 0f
-    val swipeVerticalProgress = if (swipeEnabled) {
-        maxOf(swipeState.verticalProgress, swipeState.verticalDownProgress)
-    } else {
-        0f
-    }
     Box(modifier = modifier) {
         Column(
             modifier = Modifier
@@ -1527,8 +1662,18 @@ private fun RearTitleHeader(
                                 enabled = true,
                                 state = swipeState,
                                 lyricsMode = displayMode == RearDisplayMode.LYRICS,
-                                next = onNext,
-                                previous = onPrevious,
+                                next = {
+                                    if (swipeHapticEnabled) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    }
+                                    onNext()
+                                },
+                                previous = {
+                                    if (swipeHapticEnabled) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    }
+                                    onPrevious()
+                                },
                                 onVerticalDragStart = onVerticalDragStart,
                                 onVerticalDragProgress = onVerticalDragProgress,
                                 onVerticalDragEnd = onVerticalDragEnd,
@@ -1539,69 +1684,84 @@ private fun RearTitleHeader(
                 ),
             horizontalAlignment = Alignment.Start,
         ) {
-            if (displayMode == RearDisplayMode.LYRICS) {
-                RearLyricHeaderMarquee(
-                    title = title,
-                    artist = artist,
-                    titleSize = titleSize,
-                    titleLineHeight = titleLineHeight,
-                    artistSize = artistSize,
-                    artistLineHeight = artistLineHeight,
-                    titleColor = titleColor,
-                    artistColor = artistColor,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .titleSwipeVisual(
-                            enabled = swipeEnabled,
-                            offsetX = swipeOffsetX,
-                            offsetY = 0f,
-                            progress = swipeProgress,
-                            verticalProgress = swipeVerticalProgress,
-                            blurVertical = false,
-                            transitionBlur = titleTransitionBlur,
-                        ),
-                )
-            } else {
-                Text(
-                    text = title,
-                    color = titleColor,
-                    fontSize = titleSize,
-                    lineHeight = titleLineHeight,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .titleSwipeVisual(
-                            enabled = swipeEnabled,
-                            offsetX = swipeOffsetX,
-                            offsetY = 0f,
-                            progress = swipeProgress,
-                            verticalProgress = swipeVerticalProgress,
-                            blurVertical = false,
-                            transitionBlur = titleTransitionBlur,
-                        )
-                        .basicMarquee(),
-                )
-                if (displayMode != RearDisplayMode.AOD) {
-                    Text(
-                        text = artist,
-                        color = artistColor,
-                        fontSize = artistSize,
-                        lineHeight = artistLineHeight,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .titleSwipeVisual(
-                                enabled = swipeEnabled,
-                                offsetX = swipeOffsetX,
-                                offsetY = 0f,
-                                progress = swipeProgress,
-                                verticalProgress = swipeVerticalProgress,
-                                blurVertical = false,
-                                transitionBlur = titleTransitionBlur,
-                            ),
+            AnimatedContent(
+                targetState = Triple(trackKey, title, artist),
+                transitionSpec = {
+                    val direction = switchDirection
+                    val exitOffset: (Int) -> Int = { if (direction < 0) -it else it }
+                    val enterOffset: (Int) -> Int = { if (direction < 0) it else -it }
+                    // Exit accelerates away; the next title decelerates in after a short
+                    // hand-off delay so the two movements read as one continuous gesture.
+                    (slideInHorizontally(
+                        animationSpec = tween(300, delayMillis = 140, easing = LinearOutSlowInEasing),
+                    ) { enterOffset(it) } +
+                        fadeIn(tween(220, delayMillis = 140, easing = LinearOutSlowInEasing))) togetherWith
+                        (slideOutHorizontally(
+                            animationSpec = tween(220, easing = FastOutLinearInEasing),
+                        ) { exitOffset(it) } +
+                            fadeOut(tween(180, easing = FastOutLinearInEasing)))
+                },
+                label = "trackTitleSwitch",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .titleSwipeVisual(
+                        enabled = swipeEnabled,
+                        offsetX = swipeOffsetX,
+                        transitionBlur = titleTransitionBlur,
+                    ),
+            ) { (_, targetTitle, targetArtist) ->
+                val titleBlur by this.transition.animateFloat(
+                    transitionSpec = { tween(220, easing = FastOutSlowInEasing) },
+                    label = "trackTitleBlur",
+                ) { state -> if (state == EnterExitState.Visible) 0f else 1f }
+                val switchBlurModifier = Modifier.graphicsLayer {
+                    val blurPx = titleBlur * 6.dp.toPx()
+                    renderEffect = if (blurPx > 0.1f) {
+                        BlurEffect(blurPx, blurPx, TileMode.Decal)
+                    } else {
+                        null
+                    }
+                }
+                if (displayMode == RearDisplayMode.LYRICS) {
+                    RearLyricHeaderMarquee(
+                        title = targetTitle,
+                        artist = targetArtist,
+                        titleSize = titleSize,
+                        titleLineHeight = titleLineHeight,
+                        artistSize = artistSize,
+                        artistLineHeight = artistLineHeight,
+                        titleColor = titleColor,
+                        artistColor = artistColor,
+                        modifier = Modifier.fillMaxWidth().then(switchBlurModifier),
                     )
+                } else {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().then(switchBlurModifier),
+                        horizontalAlignment = Alignment.Start,
+                    ) {
+                        Text(
+                            text = targetTitle,
+                            color = titleColor,
+                            fontSize = titleSize,
+                            lineHeight = titleLineHeight,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .basicMarquee(),
+                        )
+                        if (displayMode != RearDisplayMode.AOD) {
+                            Text(
+                                text = targetArtist,
+                                color = artistColor,
+                                fontSize = artistSize,
+                                lineHeight = artistLineHeight,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1626,27 +1786,34 @@ private fun TrackSwipeHint(
     modifier: Modifier = Modifier,
 ) {
     val direction by remember { derivedStateOf { state.direction } }
-    val hintVisible by animateFloatAsState(
-        targetValue = if (state.hintSuppressed || direction == 0) 0f else 1f,
-        animationSpec = tween(durationMillis = 140),
-        label = "swipeHintVisible",
-    )
+    val visibleTarget = !state.hintSuppressed && direction != 0
+    val hintTransition = updateTransition(visibleTarget, label = "swipeHintVisibility")
+    val hintHidden by hintTransition.animateFloat(
+        transitionSpec = {
+            if (targetState) {
+                tween(durationMillis = 220, easing = FastOutSlowInEasing)
+            } else {
+                tween(durationMillis = 220, easing = FastOutLinearInEasing)
+            }
+        },
+        label = "swipeHintHidden",
+    ) { visible -> if (visible) 0f else 1f }
     var lastDirection by remember { mutableStateOf(0) }
     if (direction != 0) lastDirection = direction
     val shownDirection = if (direction != 0) direction else lastDirection
-    if (hintVisible <= 0.001f || shownDirection == 0) return
+    if ((!visibleTarget && hintHidden >= 0.999f) || shownDirection == 0) return
     val pastThreshold by remember { derivedStateOf { state.pastThreshold } }
     val bounce = remember { Animatable(1f) }
     val haptics = LocalHapticFeedback.current
     LaunchedEffect(pastThreshold, state.hintSuppressed, direction) {
         if (pastThreshold && !state.hintSuppressed && direction != 0) {
             if (hapticEnabled) {
-                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             }
             bounce.snapTo(1.18f)
             bounce.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(dampingRatio = 0.35f, stiffness = 460f),
+                animationSpec = spring(dampingRatio = 0.5f, stiffness = 400f),
             )
         } else {
             bounce.snapTo(1f)
@@ -1657,6 +1824,7 @@ private fun TrackSwipeHint(
     val hintBlur by animateDpAsState(
         targetValue = when {
             state.hintSuppressed -> 8.dp
+            !visibleTarget -> 0.dp
             verticalMoving -> 0.dp
             pastThreshold -> 0.dp
             else -> 6.dp
@@ -1664,20 +1832,33 @@ private fun TrackSwipeHint(
         animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
         label = "swipeHintBlur",
     )
+    // Previous (left swipe) appears on the right/behind the finger; next (right swipe)
+    // appears on the left/front so the capsule is not covered while dragging.
+    val hintOnLeft = shownDirection < 0
     Box(
         modifier = modifier.padding(
-            start = if (shownDirection < 0) 4.dp else 12.dp,
-            end = 12.dp,
+            start = if (hintOnLeft) 4.dp else 12.dp,
+            end = if (hintOnLeft) 12.dp else 4.dp,
         ),
-        contentAlignment = if (shownDirection > 0) Alignment.CenterEnd else Alignment.CenterStart,
+        contentAlignment = if (hintOnLeft) Alignment.CenterStart else Alignment.CenterEnd,
     ) {
         Box(
             modifier = Modifier
                 .graphicsLayer {
                     val progress = state.progress
-                    alpha = (0.25f + 0.75f * progress).coerceIn(0f, 1f) * hintVisible
-                    val scale = (0.94f + 0.06f * progress) * bounceScale *
-                        (0.92f + 0.08f * hintVisible)
+                    // Slide in from the hint's side; the capsule sits beside the title instead
+                    // of fading/scaling in place.
+                    val slide = 44.dp.toPx() * hintHidden
+                    // Enter from the capsule's own side. A committed track switch leaves
+                    // through the opposite side (following the title); a cancelled drag
+                    // returns to the side it came from.
+                    translationX = if (visibleTarget || !state.hintExitForward) {
+                        if (hintOnLeft) -slide else slide
+                    } else {
+                        if (hintOnLeft) slide else -slide
+                    }
+                    alpha = (0.35f + 0.65f * progress).coerceIn(0f, 1f) * (1f - hintHidden)
+                    val scale = (0.94f + 0.06f * progress) * bounceScale
                     scaleX = scale
                     scaleY = scale
                     // Follow the page's transition blur as well as the hint's own threshold blur.
@@ -1695,13 +1876,13 @@ private fun TrackSwipeHint(
                         cornerRadius = CornerRadius(size.height / 2f),
                     )
                 }
-                .padding(horizontal = 12.dp, vertical = 3.dp),
+                .padding(horizontal = 10.dp, vertical = 2.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = if (shownDirection > 0) "下一首 ›" else "‹ 上一首",
+                text = if (shownDirection > 0) "‹ 上一首" else "下一首 ›",
                 color = ink,
-                fontSize = 14.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
             )
@@ -1925,6 +2106,7 @@ private fun RearMarqueeLine(
 }
 
 private const val REAR_LYRIC_TAP_SEEK_DELAY_MS = 600L
+private const val COVER_TAP_SWITCH_DELAY_MS = 400L
 private const val LYRICS_TITLE_RIGHT_RESERVE_FRACTION = 0.28f
 // In the current layout a +20% horizontal battery offset aligns with the system clock.
 private const val REAR_BATTERY_AOD_X_FRACTION = 0.20f
@@ -1966,9 +2148,9 @@ private fun RearEmbeddedLyricView(
                 )
                 setBackgroundColor(AndroidColor.TRANSPARENT)
                 this.tapSeekDelayMs = REAR_LYRIC_TAP_SEEK_DELAY_MS
-                // The view's timeline is the lyric clock (track time + offset). Convert a tap on
+                // The view's timeline is the lyric clock (track time - offset). Convert a tap on
                 // a lyric back to an actual track position before asking the player to seek.
-                this.onSeek = { lyricMs -> latestOnSeek((lyricMs - offsetMs).coerceAtLeast(0L)) }
+                this.onSeek = { lyricMs -> latestOnSeek((lyricMs + offsetMs).coerceAtLeast(0L)) }
                 this.onLongPress = {}
             }
         },
@@ -1979,7 +2161,7 @@ private fun RearEmbeddedLyricView(
             if (!lyricsInteractive) {
                 view.cancelPendingSeek()
             }
-            view.onSeek = { lyricMs -> latestOnSeek((lyricMs - offsetMs).coerceAtLeast(0L)) }
+            view.onSeek = { lyricMs -> latestOnSeek((lyricMs + offsetMs).coerceAtLeast(0L)) }
             view.lyricTheme(lyricTheme)
             view.tokyoLandmark(tokyoLandmark)
             view.lyricBlurScale(if (lyricBlurEnabled) lyricBlurStrength else 0f)
@@ -1994,7 +2176,7 @@ private fun RearEmbeddedLyricView(
             )
             // Shift only the lyric clock. The progress bar and every other player surface keep
             // showing the real track position; a positive offset highlights lyrics later.
-            view.position((position + offsetMs).coerceAtLeast(0L), playing)
+            view.position((position - offsetMs).coerceAtLeast(0L), playing)
         },
     )
 }
@@ -2113,6 +2295,9 @@ private fun formatPlaybackTime(ms: Long): String {
     }
 }
 
+private val ChargingBatteryFill = Color(0xFF34C759)
+private val ChargingBoltYellow = Color(0xFFFFD60A)
+
 private data class RearBatteryState(
     val percent: Int,
     val charging: Boolean,
@@ -2173,6 +2358,7 @@ private fun RearBatteryIndicator(
 ) {
     val battery = rememberRearBatteryState()
     if (battery.percent < 0) return
+    val boltPath = remember { Path() }
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
@@ -2212,7 +2398,7 @@ private fun RearBatteryIndicator(
                 // Faint wash behind the fill keeps the cut-out charging bolt visible even
                 // when the battery percentage is low.
                 drawRoundRect(
-                    color = ink.copy(alpha = 0.20f),
+                    color = ChargingBatteryFill.copy(alpha = 0.20f),
                     topLeft = Offset(inset, inset),
                     size = Size(innerWidth, innerHeight),
                     cornerRadius = CornerRadius(1.2.dp.toPx(), 1.2.dp.toPx()),
@@ -2220,7 +2406,7 @@ private fun RearBatteryIndicator(
             }
             if (fillWidth > 0.5f) {
                 drawRoundRect(
-                    color = if (battery.charging) ink else ink.copy(alpha = 0.86f),
+                    color = if (battery.charging) ChargingBatteryFill else ink.copy(alpha = 0.86f),
                     topLeft = Offset(inset, inset),
                     size = Size(fillWidth, innerHeight),
                     cornerRadius = CornerRadius(1.2.dp.toPx(), 1.2.dp.toPx()),
@@ -2240,16 +2426,15 @@ private fun RearBatteryIndicator(
                 val midY = size.height * 0.5f
                 val topY = midY - boltH * 0.5f
                 val bottomY = midY + boltH * 0.5f
-                val bolt = Path().apply {
-                    moveTo(cx + boltW * 0.18f, topY)
-                    lineTo(cx - boltW * 0.50f, midY + boltH * 0.06f)
-                    lineTo(cx - boltW * 0.04f, midY + boltH * 0.06f)
-                    lineTo(cx - boltW * 0.18f, bottomY)
-                    lineTo(cx + boltW * 0.50f, midY - boltH * 0.06f)
-                    lineTo(cx + boltW * 0.04f, midY - boltH * 0.06f)
-                    close()
-                }
-                drawPath(bolt, color = Color.Black, blendMode = BlendMode.Clear)
+                boltPath.reset()
+                boltPath.moveTo(cx + boltW * 0.18f, topY)
+                boltPath.lineTo(cx - boltW * 0.50f, midY + boltH * 0.06f)
+                boltPath.lineTo(cx - boltW * 0.04f, midY + boltH * 0.06f)
+                boltPath.lineTo(cx - boltW * 0.18f, bottomY)
+                boltPath.lineTo(cx + boltW * 0.50f, midY - boltH * 0.06f)
+                boltPath.lineTo(cx + boltW * 0.04f, midY - boltH * 0.06f)
+                boltPath.close()
+                drawPath(boltPath, color = ChargingBoltYellow)
             }
         }
     }
@@ -2259,10 +2444,12 @@ private fun RearBatteryIndicator(
 private fun RearVolumeBar(
     ink: Color,
     subInk: Color,
+    hapticEnabled: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val isPreview = LocalRearUiPreviewMode.current != null
+    val haptics = LocalHapticFeedback.current
     val manager = remember(context) { context.getSystemService(AudioManager::class.java) }
     val max = remember(manager) { manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
     var systemValue by remember {
@@ -2310,6 +2497,9 @@ private fun RearVolumeBar(
         }
     }
     fun nudge(delta: Int) {
+        if (!isPreview && hapticEnabled) {
+            haptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
+        }
         revealTick++
         if (isPreview) {
             applyValue(value + delta * VOLUME_CLICK_STEP)

@@ -7,6 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import btm.m.auraplayer.rearui.RearOverlayController
+import btm.m.auraplayer.rearui.RearUiHostView
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
@@ -23,7 +24,7 @@ internal object MusicPageInjectionHook {
     private val hosts = WeakHashMap<ViewGroup, HostEntry>()
     private val retries = WeakHashMap<ViewGroup, Int>()
 
-    private class HostEntry(val host: View) {
+    private class HostEntry(val host: RearUiHostView) {
         val hidden = HashMap<View, Int>()
         var active: Boolean = true
     }
@@ -60,6 +61,7 @@ internal object MusicPageInjectionHook {
         if (existing != null && existing.host.parent === manager) return
         if (existing != null) {
             runCatching { manager.removeView(existing.host) }
+            existing.host.dispose()
             restoreHidden(manager, existing)
             hosts.remove(manager)
         }
@@ -94,6 +96,7 @@ internal object MusicPageInjectionHook {
             manager.addView(host, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         } catch (t: Throwable) {
             runCatching { manager.removeView(host) }
+            host.dispose()
             hosts.remove(manager)
             RearOverlayController.listener = null
             throw t
@@ -107,6 +110,7 @@ internal object MusicPageInjectionHook {
                     group.setOnHierarchyChangeListener(null)
                     if (current != null) {
                         hosts.remove(group)
+                        current.host.dispose()
                         restoreHidden(group, current)
                     }
                     return
@@ -124,6 +128,7 @@ internal object MusicPageInjectionHook {
                 if (child === current.host) {
                     group.setOnHierarchyChangeListener(null)
                     hosts.remove(group)
+                    current.host.dispose()
                     restoreHidden(group, current)
                     RearOverlayController.listener = null
                     log("系统音乐页 overlay 已释放")

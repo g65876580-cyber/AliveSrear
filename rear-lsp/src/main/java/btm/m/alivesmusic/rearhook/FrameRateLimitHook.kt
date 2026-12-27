@@ -98,7 +98,7 @@ internal object FrameRateLimitHook {
                         XposedHelpers.callMethod(choreographer, "scheduleVsyncLocked")
                     }
                     // Skip this frame; its callbacks remain queued for the next allowed frame.
-                    param.result = null
+                    param.setResult(null)
                 } catch (t: Throwable) {
                     if (!loggedSkipFailure) {
                         loggedSkipFailure = true

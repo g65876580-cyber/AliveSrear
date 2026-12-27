@@ -123,6 +123,7 @@ internal fun RearUiPreview(
     modifier: Modifier = Modifier,
     onModeChange: ((RearUiPreviewMode) -> Unit)? = null,
     onAodDrag: ((RearAodComponent, Float, Float) -> Unit)? = null,
+    onTutorialRegion: ((String, Rect) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val metrics = remember(context) { RearPreviewMetricsResolver.resolve(context) }
@@ -168,6 +169,24 @@ internal fun RearUiPreview(
             model.onPrevious = null
         }
     }
+    val parsedLiveLyrics = remember(
+        liveSnapshot?.lyricsLrc,
+        liveSnapshot?.lyricsTranslation,
+        liveSnapshot?.lyricsRoma,
+    ) {
+        val snapshot = liveSnapshot
+        if (snapshot == null || !snapshot.isLive) {
+            emptyList()
+        } else {
+            runCatching {
+                LyricParse.parse(
+                    snapshot.lyricsLrc,
+                    snapshot.lyricsTranslation.takeIf { it.isNotBlank() },
+                    snapshot.lyricsRoma.takeIf { it.isNotBlank() },
+                )
+            }.getOrNull().orEmpty()
+        }
+    }
     LaunchedEffect(liveSnapshot) {
         val snapshot = liveSnapshot
         if (snapshot == null || !snapshot.isLive) {
@@ -176,13 +195,7 @@ internal fun RearUiPreview(
             applySampleTrack(model, context, 0, initial = true)
             return@LaunchedEffect
         }
-        val lyrics = runCatching {
-            LyricParse.parse(
-                snapshot.lyricsLrc,
-                snapshot.lyricsTranslation.takeIf { it.isNotBlank() },
-                snapshot.lyricsRoma.takeIf { it.isNotBlank() },
-            )
-        }.getOrNull().orEmpty()
+        val lyrics = parsedLiveLyrics
         previewApp.mediaPackage.state.value = snapshot.packageName
         val songChanged = model.current?.title != snapshot.title || model.current?.artist != snapshot.artist
         model.current = Song(
@@ -249,6 +262,7 @@ internal fun RearUiPreview(
                             isAodMode = mode == RearUiPreviewMode.AOD,
                             isScreenOff = false,
                             onAodDrag = if (mode == RearUiPreviewMode.AOD) onAodDrag else null,
+                            onTutorialRegion = onTutorialRegion,
                         )
                         if (metrics.hasCutout) {
                             CameraCutoutOverlay(metrics)

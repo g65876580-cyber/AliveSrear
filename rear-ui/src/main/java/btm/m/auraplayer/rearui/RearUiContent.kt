@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalContext
 import btm.m.auraplayer.AuraApplication
 import btm.m.auraplayer.AuraViewModel
@@ -33,6 +34,7 @@ fun RearUiContent(
     backgroundOnly: Boolean = false,
     onLyricsPageChanged: (Boolean) -> Unit = {},
     onAodDrag: ((RearAodComponent, Float, Float) -> Unit)? = null,
+    onTutorialRegion: ((String, Rect) -> Unit)? = null,
 ) {
     val app = LocalContext.current.applicationContext as AuraApplication
     val settings = app.settings.value
@@ -74,6 +76,7 @@ fun RearUiContent(
                 onLyricsPageChanged = onLyricsPageChanged,
                 onAodDrag = onAodDrag,
                 playerPackage = playerPackage,
+                onTutorialRegion = onTutorialRegion,
             )
         }
     }

@@ -66,6 +66,8 @@ data class RearScreenConfig(
     val showVolume: Boolean = true,
     val swipeTracks: Boolean = true,
     val swipeTracksHaptic: Boolean = true,
+    /** Master switch for all back-screen player haptics (buttons, swipe, volume). */
+    val hapticFeedbackEnabled: Boolean = true,
     /** Show the current player's app icon at the bottom-right corner of the cover art. */
     val showPlayerLogo: Boolean = true,
     val lyricSize: LyricSize = LyricSize.EXTRA_SMALL,
@@ -186,6 +188,7 @@ object RearScreenCodec {
         .put("showVolume", config.showVolume)
         .put("swipeTracks", config.swipeTracks)
         .put("swipeTracksHaptic", config.swipeTracksHaptic)
+        .put("hapticFeedbackEnabled", config.hapticFeedbackEnabled)
         .put("showPlayerLogo", config.showPlayerLogo)
         .put("lyricSize", config.lyricSize.name)
         .put("lyricSpacing", config.lyricSpacing.name)
@@ -296,6 +299,10 @@ object RearScreenCodec {
             showVolume = json.optBoolean("showVolume", defaults.showVolume),
             swipeTracks = json.optBoolean("swipeTracks", defaults.swipeTracks),
             swipeTracksHaptic = json.optBoolean("swipeTracksHaptic", defaults.swipeTracksHaptic),
+            hapticFeedbackEnabled = json.optBoolean(
+                "hapticFeedbackEnabled",
+                defaults.hapticFeedbackEnabled,
+            ),
             showPlayerLogo = json.optBoolean("showPlayerLogo", defaults.showPlayerLogo),
             lyricSize = json.optString("lyricSize").let { name ->
                 LyricSize.entries.firstOrNull { it.name == name } ?: defaults.lyricSize

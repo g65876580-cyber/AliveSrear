@@ -515,6 +515,22 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
         }
     }
 
+    private fun lyricIndexAt(ms: Int): Int {
+        var low = 0
+        var high = source.size - 1
+        var result = 0
+        while (low <= high) {
+            val mid = (low + high) ushr 1
+            if (source[mid].start <= ms) {
+                result = mid
+                low = mid + 1
+            } else {
+                high = mid - 1
+            }
+        }
+        return result
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (rows.isEmpty()) return
@@ -526,7 +542,7 @@ class PlayerLyricView(context: Context, uiScale: Float = 1f) : View(context) {
         val dt = if (lastFrame == 0L) 1f / 60f else ((now - lastFrame) / 1000f).coerceIn(0f, .05f)
         lastFrame = now
         val ms = (playhead + if (playing) now - sampledAt else 0).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-        val index = source.indexOfLast { it.start <= ms }.coerceAtLeast(0)
+        val index = lyricIndexAt(ms)
         val previousCount = singing.count
         val groupChanged = singing.update(source, ms, LyricFocus.DEFAULT_LIMIT, index)
         if (groupChanged || focus < 0) {

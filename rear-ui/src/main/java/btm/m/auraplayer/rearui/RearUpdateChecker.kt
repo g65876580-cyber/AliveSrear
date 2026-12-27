@@ -18,7 +18,7 @@ data class RearUpdateInfo(
 object RearUpdateChecker {
     private const val LATEST_URL =
         "https://api.github.com/repos/g65876580-cyber/AliveSrear/releases/latest"
-    private const val USER_AGENT = "AliveSrear/0.1.3 (Android)"
+    private val USER_AGENT = "AliveSrear/$MODULE_VERSION (Android)"
 
     /** Blocking network call; invoke from Dispatchers.IO. Returns null when unreachable/invalid. */
     fun check(): RearUpdateInfo? {

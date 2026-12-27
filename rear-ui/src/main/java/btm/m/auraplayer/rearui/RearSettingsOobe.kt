@@ -57,6 +57,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.AnimatedContent
+import android.graphics.RectF
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -79,6 +95,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.BlendMode
@@ -200,6 +219,55 @@ private data class OobeCheckState(
     val detail: String,
 )
 
+private const val OOBE_TUTORIAL_STEP = 2
+private const val OOBE_TOTAL_STEPS = 4
+
+private enum class OobeTutorialGesture { TAP, VERTICAL_UP, VERTICAL_DOWN, HORIZONTAL_BOTH, HOLD, DOUBLE_TAP }
+
+private data class OobeTutorialSpec(
+    val title: String,
+    val description: String,
+    val mode: RearUiPreviewMode,
+    val regionKey: String?,
+    val fallbackFocus: Rect,
+    val gesture: OobeTutorialGesture,
+)
+
+private val OobeTutorialSpecs = listOf(
+    OobeTutorialSpec(
+        title = "点按专辑图切换页面",
+        description = "在控制页和歌词页之间切换。可以直接在预览里点一下专辑图试试。",
+        mode = RearUiPreviewMode.CONTROL,
+        regionKey = "cover",
+        fallbackFocus = Rect(0.04f, 0.04f, 0.40f, 0.46f),
+        gesture = OobeTutorialGesture.TAP,
+    ),
+    OobeTutorialSpec(
+        title = "在控制页上滑进入歌词页",
+        description = "在控制页上滑歌名，页面会跟随手指进度进入歌词页。",
+        mode = RearUiPreviewMode.CONTROL,
+        regionKey = "title",
+        fallbackFocus = Rect(0.04f, 0.36f, 0.96f, 0.66f),
+        gesture = OobeTutorialGesture.VERTICAL_UP,
+    ),
+    OobeTutorialSpec(
+        title = "在歌词页下滑回到控制页",
+        description = "在歌词页下滑歌名，页面会跟随手指进度回到控制页。",
+        mode = RearUiPreviewMode.LYRICS,
+        regionKey = "title",
+        fallbackFocus = Rect(0.04f, 0.03f, 0.96f, 0.26f),
+        gesture = OobeTutorialGesture.VERTICAL_DOWN,
+    ),
+    OobeTutorialSpec(
+        title = "左右滑歌名切歌",
+        description = "控制页和歌词页都支持左右滑切歌：左滑上一首，右滑下一首。",
+        mode = RearUiPreviewMode.CONTROL,
+        regionKey = "title",
+        fallbackFocus = Rect(0.04f, 0.36f, 0.96f, 0.66f),
+        gesture = OobeTutorialGesture.HORIZONTAL_BOTH,
+    ),
+)
+
 @Composable
 internal fun OobePage(
     context: Context,
@@ -210,12 +278,14 @@ internal fun OobePage(
 ) {
     val background = settingsBackground(dark)
     var step by remember { mutableIntStateOf(0) }
+    var tutorialIndex by remember { mutableIntStateOf(0) }
     var previousStep by remember { mutableStateOf<Int?>(null) }
     var slideDirection by remember { mutableIntStateOf(1) }
     var stepProgressValue by remember { mutableFloatStateOf(1f) }
-    val totalSteps = 4
+    val totalSteps = OOBE_TOTAL_STEPS
     fun goToStep(target: Int) {
         if (target == step) return
+        if (target == OOBE_TUTORIAL_STEP) tutorialIndex = 0
         slideDirection = if (target > step) 1 else -1
         stepProgressValue = 0f
         previousStep = step
@@ -384,6 +454,8 @@ internal fun OobePage(
                             hostCurrent = hostCurrent,
                             restarting = restarting,
                             rearConfig = rearConfig,
+                            tutorialIndex = tutorialIndex,
+                            onTutorialIndexChange = { tutorialIndex = it },
                             onRecheck = onRecheck,
                             onRestart = onRestart,
                         )
@@ -418,6 +490,8 @@ internal fun OobePage(
                         hostCurrent = hostCurrent,
                         restarting = restarting,
                         rearConfig = rearConfig,
+                        tutorialIndex = tutorialIndex,
+                        onTutorialIndexChange = { tutorialIndex = it },
                         onRecheck = onRecheck,
                         onRestart = onRestart,
                     )
@@ -454,7 +528,13 @@ internal fun OobePage(
             ) {
                 if (step > 0) {
                     Button(
-                        onClick = { goToStep(step - 1) },
+                        onClick = {
+                            if (step == OOBE_TUTORIAL_STEP && tutorialIndex > 0) {
+                                tutorialIndex--
+                            } else {
+                                goToStep(step - 1)
+                            }
+                        },
                         modifier = Modifier.weight(1f),
                         cornerRadius = 22.dp,
                     ) {
@@ -463,7 +543,12 @@ internal fun OobePage(
                 }
                 Button(
                     onClick = {
-                        if (step == totalSteps - 1) onFinish() else goToStep(step + 1)
+                        when {
+                            step == OOBE_TUTORIAL_STEP &&
+                                tutorialIndex < OobeTutorialSpecs.lastIndex -> tutorialIndex++
+                            step == totalSteps - 1 -> onFinish()
+                            else -> goToStep(step + 1)
+                        }
                     },
                     modifier = Modifier.weight(1f),
                     cornerRadius = 22.dp,
@@ -486,12 +571,14 @@ private fun OobeStepContent(
     hostCurrent: Boolean,
     restarting: Boolean,
     rearConfig: RearScreenConfig,
+    tutorialIndex: Int,
+    onTutorialIndexChange: (Int) -> Unit,
     onRecheck: () -> Unit,
     onRestart: () -> Unit,
 ) {
-    when (step) {
-        0 -> OobeWelcomeStep()
-        1 -> OobeCheckStep(
+    when {
+        step == 0 -> OobeWelcomeStep()
+        step == 1 -> OobeCheckStep(
             hostCheck = hostCheck,
             appListCheck = appListCheck,
             rootCheck = rootCheck,
@@ -501,7 +588,11 @@ private fun OobeStepContent(
             onRecheck = onRecheck,
             onRestart = onRestart,
         )
-        2 -> OobePreviewStep(rearConfig)
+        step == OOBE_TUTORIAL_STEP -> OobeTutorialStep(
+            index = tutorialIndex,
+            rearConfig = rearConfig,
+            onTutorialIndexChange = onTutorialIndexChange,
+        )
         else -> OobeDoneStep(hostCheck)
     }
 }
@@ -693,12 +784,15 @@ private fun OobeCheckStep(
 }
 
 @Composable
-private fun OobePreviewStep(rearConfig: RearScreenConfig) {
+private fun OobeTutorialStep(
+    index: Int,
+    rearConfig: RearScreenConfig,
+    onTutorialIndexChange: (Int) -> Unit,
+) {
+    val spec = OobeTutorialSpecs.getOrNull(index) ?: return
     val context = LocalContext.current
     val metrics = remember(context) { RearPreviewMetricsResolver.resolve(context) }
     val activityLifecycle = (context as? ComponentActivity)?.lifecycle
-    // Same gating as the main page's RearPreviewPanel: stop the preview's sample
-    // playback and animation loops while the activity is not resumed.
     var previewActive by remember(activityLifecycle) {
         mutableStateOf(activityLifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true)
     }
@@ -710,35 +804,138 @@ private fun OobePreviewStep(rearConfig: RearScreenConfig) {
         previewActive = activityLifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true
         onDispose { activityLifecycle?.removeObserver(observer) }
     }
+    val regions = remember { mutableStateMapOf<String, Rect>() }
+    var previewBounds by remember { mutableStateOf(Rect.Zero) }
+    var previewMode by remember { mutableStateOf(spec.mode) }
+    var modeSyncedForIndex by remember { mutableIntStateOf(-1) }
+    LaunchedEffect(index) {
+        previewMode = OobeTutorialSpecs.getOrNull(index)?.mode ?: RearUiPreviewMode.CONTROL
+        modeSyncedForIndex = index
+    }
+    // The vertical tutorial pages follow the page the user actually lands on:
+    // entering lyrics on the "up" page advances to the "down" page, and returning
+    // to control on the "down" page advances back to the "up" page.
+    LaunchedEffect(previewMode, index, modeSyncedForIndex) {
+        if (modeSyncedForIndex != index) return@LaunchedEffect
+        when {
+            index == 1 && previewMode == RearUiPreviewMode.LYRICS -> onTutorialIndexChange(2)
+            index == 2 && previewMode == RearUiPreviewMode.CONTROL -> onTutorialIndexChange(1)
+        }
+    }
+    val region = spec.regionKey?.let { regions[it] }
+    val targetFocus = remember(spec, region, previewBounds) {
+        if (region != null && previewBounds.width > 0f && previewBounds.height > 0f) {
+            val margin = 0.015f
+            Rect(
+                ((region.left - previewBounds.left) / previewBounds.width - margin)
+                    .coerceIn(0f, 1f),
+                ((region.top - previewBounds.top) / previewBounds.height - margin)
+                    .coerceIn(0f, 1f),
+                ((region.right - previewBounds.left) / previewBounds.width + margin)
+                    .coerceIn(0f, 1f),
+                ((region.bottom - previewBounds.top) / previewBounds.height + margin)
+                    .coerceIn(0f, 1f),
+            )
+        } else {
+            spec.fallbackFocus
+        }
+    }
+    val focusLeft by animateFloatAsState(
+        targetValue = targetFocus.left,
+        animationSpec = tween(420, easing = FastOutSlowInEasing),
+        label = "oobeFocusLeft",
+    )
+    val focusTop by animateFloatAsState(
+        targetValue = targetFocus.top,
+        animationSpec = tween(420, easing = FastOutSlowInEasing),
+        label = "oobeFocusTop",
+    )
+    val focusRight by animateFloatAsState(
+        targetValue = targetFocus.right,
+        animationSpec = tween(420, easing = FastOutSlowInEasing),
+        label = "oobeFocusRight",
+    )
+    val focusBottom by animateFloatAsState(
+        targetValue = targetFocus.bottom,
+        animationSpec = tween(420, easing = FastOutSlowInEasing),
+        label = "oobeFocusBottom",
+    )
+    val animatedFocus = Rect(focusLeft, focusTop, focusRight, focusBottom)
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(
-            text = "背屏预览",
-            style = MiuixTheme.textStyles.title2,
-            fontWeight = FontWeight.Bold,
-            color = MiuixTheme.colorScheme.onBackground,
-        )
-        Text(
-            text = "点击专辑图，即可在控制界面和歌词界面之间切换",
-            style = MiuixTheme.textStyles.body2,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            textAlign = TextAlign.Center,
-        )
+        AnimatedContent(
+            targetState = index,
+            transitionSpec = {
+                (fadeIn(tween(260, delayMillis = 60, easing = FastOutSlowInEasing)) +
+                    fadeIn(tween(260, delayMillis = 60, easing = FastOutSlowInEasing))) togetherWith
+                    (fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                        fadeOut(tween(180, easing = FastOutSlowInEasing)))
+            },
+            label = "oobeTutorialText",
+        ) { currentIndex ->
+            val current = OobeTutorialSpecs.getOrNull(currentIndex) ?: return@AnimatedContent
+            val textBlur by this.transition.animateFloat(
+                transitionSpec = { tween(220, easing = FastOutSlowInEasing) },
+                label = "oobeTutorialTextBlur",
+            ) { state -> if (state == EnterExitState.Visible) 0f else 1f }
+            val blurModifier = Modifier.graphicsLayer {
+                val blurPx = textBlur * 5.dp.toPx()
+                renderEffect = if (blurPx > 0.1f) {
+                    BlurEffect(blurPx, blurPx, TileMode.Decal)
+                } else {
+                    null
+                }
+            }
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = "操作引导 ${currentIndex + 1}/${OobeTutorialSpecs.size}",
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.primary,
+                    modifier = blurModifier,
+                )
+                Text(
+                    text = current.title,
+                    style = MiuixTheme.textStyles.title2,
+                    fontWeight = FontWeight.Bold,
+                    color = MiuixTheme.colorScheme.onBackground,
+                    textAlign = TextAlign.Center,
+                    modifier = blurModifier,
+                )
+                Text(
+                    text = current.description,
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    textAlign = TextAlign.Center,
+                    modifier = blurModifier.padding(horizontal = 8.dp),
+                )
+            }
+        }
         SettingsCard {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(12.dp)
+                    .onGloballyPositioned { previewBounds = it.boundsInWindow() }
                     .clip(RoundedCornerShape(20.dp)),
             ) {
                 if (previewActive) {
                     RearUiPreview(
                         config = rearConfig,
-                        mode = RearUiPreviewMode.CONTROL,
+                        mode = previewMode,
+                        onModeChange = { previewMode = it },
+                        onTutorialRegion = { key, rect -> regions[key] = rect },
                         modifier = Modifier.fillMaxWidth(),
+                    )
+                    OobeTutorialOverlay(
+                        spec = spec,
+                        focus = animatedFocus,
+                        modifier = Modifier.matchParentSize(),
                     )
                 } else {
                     Box(
@@ -751,12 +948,140 @@ private fun OobePreviewStep(rearConfig: RearScreenConfig) {
             }
         }
         Text(
-            text = "关闭设置页的「在预览中编辑界面」开关后，预览里的播放、进度、音量等控件也可以直接操作。",
+            text = "可以直接在预览上跟着试一下，或者点「下一步」继续。",
             style = MiuixTheme.textStyles.footnote1,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(horizontal = 8.dp),
         )
+    }
+}
+
+@Composable
+private fun OobeTutorialOverlay(
+    spec: OobeTutorialSpec,
+    focus: Rect,
+    modifier: Modifier = Modifier,
+) {
+    val transition = rememberInfiniteTransition(label = "oobeTutorial")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1800, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "oobeTutorialPhase",
+    )
+    val accent = MiuixTheme.colorScheme.primary
+    Canvas(modifier = modifier) {
+        val w = size.width.coerceAtLeast(1f)
+        val h = size.height.coerceAtLeast(1f)
+        val focusRect = Rect(
+            left = focus.left * w,
+            top = focus.top * h,
+            right = focus.right * w,
+            bottom = focus.bottom * h,
+        )
+        val scrim = Color.Black.copy(alpha = 0.42f)
+        val corner = CornerRadius(14.dp.toPx())
+        val scrimPath = Path().apply {
+            fillType = PathFillType.EvenOdd
+            addRect(Rect(0f, 0f, w, h))
+            addRoundRect(RoundRect(focusRect, corner))
+        }
+        drawPath(scrimPath, scrim)
+        drawRoundRect(
+            color = accent.copy(alpha = 0.10f),
+            topLeft = focusRect.topLeft,
+            size = focusRect.size,
+            cornerRadius = CornerRadius(14.dp.toPx()),
+        )
+        drawRoundRect(
+            color = accent.copy(alpha = 0.92f),
+            topLeft = focusRect.topLeft,
+            size = focusRect.size,
+            cornerRadius = CornerRadius(14.dp.toPx()),
+            style = Stroke(width = 2.dp.toPx()),
+        )
+
+        val center = focusRect.center
+        fun drawTouch(point: Offset, ripple: Float, pressed: Float = 0f) {
+            val r = ripple.coerceIn(0f, 1f)
+            drawCircle(
+                color = accent.copy(alpha = (1f - r) * 0.32f),
+                radius = (10f + 28f * r).dp.toPx(),
+                center = point,
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = 0.92f),
+                radius = (8.5f - 1.5f * pressed).dp.toPx(),
+                center = point,
+            )
+            drawCircle(
+                color = accent,
+                radius = (5.8f - 1f * pressed).dp.toPx(),
+                center = point,
+            )
+        }
+
+        when (spec.gesture) {
+            OobeTutorialGesture.TAP -> {
+                drawTouch(center, (phase * 1.4f) % 1f)
+            }
+            OobeTutorialGesture.DOUBLE_TAP -> {
+                drawTouch(center, (phase * 2.2f) % 1f)
+                drawTouch(center, (phase * 2.2f + 0.5f) % 1f)
+            }
+            OobeTutorialGesture.HOLD -> {
+                drawTouch(center, (phase * 0.8f) % 1f, pressed = 0.55f)
+            }
+            OobeTutorialGesture.VERTICAL_UP,
+            OobeTutorialGesture.VERTICAL_DOWN,
+            -> {
+                val up = spec.gesture == OobeTutorialGesture.VERTICAL_UP
+                val start = if (up) {
+                    Offset(center.x, focusRect.bottom - 8.dp.toPx())
+                } else {
+                    Offset(center.x, focusRect.top + 8.dp.toPx())
+                }
+                val end = if (up) {
+                    Offset(center.x, focusRect.top + 8.dp.toPx())
+                } else {
+                    Offset(center.x, focusRect.bottom - 8.dp.toPx())
+                }
+                val local = (phase / 0.72f).coerceIn(0f, 1f)
+                val point = Offset(
+                    start.x + (end.x - start.x) * local,
+                    start.y + (end.y - start.y) * local,
+                )
+                drawLine(
+                    color = accent.copy(alpha = 0.35f),
+                    start = start,
+                    end = point,
+                    strokeWidth = 2.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+                drawTouch(point, (phase * 2f) % 1f)
+            }
+            OobeTutorialGesture.HORIZONTAL_BOTH -> {
+                val start = Offset(focusRect.right - 8.dp.toPx(), center.y)
+                val end = Offset(focusRect.left + 8.dp.toPx(), center.y)
+                val local = if (phase < 0.5f) phase * 2f else (1f - phase) * 2f
+                val point = Offset(
+                    start.x + (end.x - start.x) * local,
+                    start.y + (end.y - start.y) * local,
+                )
+                drawLine(
+                    color = accent.copy(alpha = 0.35f),
+                    start = start,
+                    end = point,
+                    strokeWidth = 2.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+                drawTouch(point, (phase * 2f) % 1f)
+            }
+        }
     }
 }
 

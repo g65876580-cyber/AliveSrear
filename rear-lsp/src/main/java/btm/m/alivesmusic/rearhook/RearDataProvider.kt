@@ -3,10 +3,13 @@ package btm.m.alivesmusic.rearhook
 
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.pm.PackageManager
 import android.database.Cursor
 import android.net.Uri
+import android.os.Binder
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
+import android.os.Process
 import android.util.Log
 import btm.m.auraplayer.rear.RearScreenCodec
 import btm.m.auraplayer.rear.RearScreenSettings
@@ -31,6 +34,10 @@ class RearDataProvider : ContentProvider() {
     }
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
+        if (!isTrustedCaller()) {
+            Log.w(TAG, "rejected provider call from uid=${Binder.getCallingUid()} method=$method")
+            return failure("unauthorized caller")
+        }
         val context = context
         return runCatching {
             when (method) {
@@ -170,9 +177,27 @@ class RearDataProvider : ContentProvider() {
         }
     }
 
+    /**
+     * The provider is exported for the system back-screen process and our own settings app.
+     * Never let arbitrary apps read/write settings, fetch URLs, or read imported fonts.
+     */
+    private fun isTrustedCaller(): Boolean {
+        val caller = Binder.getCallingUid()
+        if (caller == Process.myUid()) return true
+        val appContext = context?.applicationContext ?: return false
+        val hostUid = runCatching {
+            appContext.packageManager.getPackageUid(HOST_PACKAGE, PackageManager.MATCH_ALL)
+        }.getOrNull()
+        return hostUid != null && caller == hostUid
+    }
+
     private fun failure(message: String): Bundle = Bundle().apply { putString("error", message) }
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor? {
+        if (!isTrustedCaller()) {
+            Log.w(TAG, "rejected openFile from uid=${Binder.getCallingUid()}")
+            return null
+        }
         if (uri.lastPathSegment != LYRIC_FONT_SEGMENT) return super.openFile(uri, mode)
         val appContext = context?.applicationContext ?: return null
         val file = File(appContext.filesDir, LYRIC_FONT_FILE)
@@ -203,6 +228,7 @@ class RearDataProvider : ContentProvider() {
 
     companion object {
         private const val TAG = "[AliveSmusicRear]"
+        private const val HOST_PACKAGE = "com.xiaomi.subscreencenter"
         private const val LYRIC_FONT_SEGMENT = "lyricFont"
         private const val LYRIC_FONT_FILE = "lyrics_font"
         const val AUTHORITY = RearSyncContract.AUTHORITY

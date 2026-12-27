@@ -35,8 +35,8 @@ android {
         applicationId = "btm.m.alivesmusic.rearhook"
         minSdk = 33
         targetSdk = 36
-        versionCode = 24
-        versionName = "1.0.0"
+        versionCode = 25
+        versionName = "1.0.1"
     }
 
     if (hasReleaseSigning) {

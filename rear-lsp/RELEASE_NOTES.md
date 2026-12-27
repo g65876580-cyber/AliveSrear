@@ -1,23 +1,20 @@
-# AliveSrear v1.0.0
+# AliveSrear v1.0.1
 
-AliveSrear 是独立的 LSPosed 模块，包名 `btm.m.alivesmusic.rearhook`，不修改 AliveSmusic 主程序。本版是 **1.0.0 正式版**，完整功能与安装说明见 [README.md](../README.md)。
+AliveSrear 是独立的 LSPosed 模块，包名 `btm.m.alivesmusic.rearhook`，不修改 AliveSmusic 主程序。本版是 **1.0.1 正式版**，功能和界面与 1.0.0 一致，主要是补齐模块 APK 内的许可证与第三方来源声明。
 
 ## 更新内容
 
-- **手势与动画**：完善歌名上下滑切页、左右滑切歌、切歌提示胶囊、标题切换和封面模糊渐变；横向松手继承速度，回弹更跟手；提示胶囊退场曲线和时长同步调整。
-- **触觉反馈**：播放/暂停、上一首/下一首、滑动切歌和音量按钮支持震动。设置 → 播放与交互新增「震动反馈」总开关；「滑动切歌震动」保留为子开关，总开关关闭后全部不震动。阈值、提交和按钮使用不同强度的触觉反馈。
-- **充电显示**：充电时电池内部使用绿色填充，充电闪电改为黄色；拔掉充电器后恢复原主题颜色。
-- **性能与功耗**：拆分控制层和歌词层，缩窄播放进度高频更新引发的重组范围；媒体 Hub 在没有背屏宿主时停止轮询，暂停且没有歌词重试时暂停 ticker；歌词行查找改为二分；FPS ticker 在关闭或无可绘制内容时停止；封面磁盘缓存增加启动时清理上限。
-- **安全与稳定**：限制 RearDataProvider 只允许模块自身和 `com.xiaomi.subscreencenter` 调用；修复背屏 host 的 `dispose()` 泄漏；修正歌词偏移方向；修复远程封面异步加载导致的过渡丢失和闪烁。
-- **设置与引导**：毛玻璃设置页、悬浮预览、分类二级菜单、OOBE 四页操作引导、预测返回手势。
-- **保留功能**：简化息屏自定义布局、歌词时机偏移、歌词来源选择、逐字 QRC 歌词、翻译与罗马音、播放器 Logo、播放器黑名单、帧率限制、歌词主题、字体导入、设置导入导出和更新检查。
+- **许可证随包附带**：模块 APK 内置 `assets/NOTICE.md`，以及 `assets/licenses/` 下的 AGPL-3.0、Apache-2.0、LGPL-3.0、GPL-3.0、MPL-2.0、MIT 等许可证文本。
+- **补齐第三方来源声明**：补充 DexKit 2.3.0、Xposed API 82、REAREye 等第三方说明，并更新 COUI-Kit 17.0.0 的来源记录。
+- **文档说明**：模块 README 补充许可证随包分发的说明。
+- **无功能性改动**：不涉及界面、手势、歌词、动画、震动、性能或稳定性逻辑变化。
 
 ## 升级说明
 
-1. 可从 v0.1.x / v0.2.x / v0.3.0 正式版直接覆盖安装（同一发布签名）；若装过 debug 签名旧版，请先卸载再安装 release 版。
+1. 可从 v1.0.0 及更早正式版直接覆盖安装（需使用同一发布签名）。
 2. LSPosed 作用域只需要勾选 `com.xiaomi.subscreencenter`。
-3. 更新后如果没有立即看到新界面，重新打开一次系统背屏音乐页，或在设置里点「重启背屏应用」。
-4. 设置中的「震动反馈」是总开关；如果不想听到/感到任何背屏震动，把它关闭即可。
+3. 更新后如果没有立即看到变化，重新打开一次系统背屏音乐页，或在设置里点「重启背屏应用」。
+4. 本版仅补充许可证与声明，设置和功能与 1.0.0 相同。
 
 ## 安装
 
@@ -29,10 +26,10 @@ AliveSrear 是独立的 LSPosed 模块，包名 `btm.m.alivesmusic.rearhook`，�
 
 ## 校验
 
-- 文件：`AliveSrear-v1.0.0.apk`
-- 大小：6,609,333 字节
-- SHA-256：`b7ecce6f148f31c2b52054f384b55cace6971477fc26805d249a73988638c919`
-- 签名证书：`CN=AliveS RearScreen, OU=Android, O=AliveS`（发布签名，非 debug 签名）
-- 版本：versionName `1.0.0`，versionCode `24`，targetSdk `36`
+- 文件：`AliveSrear-v1.0.1.apk`
+- 大小：打包后填写
+- SHA-256：打包后填写
+- 签名证书：发布签名（非 debug 签名）
+- 版本：versionName `1.0.1`，versionCode `25`，targetSdk `36`
 
 许可证：AGPL-3.0-or-later。上游 AliveSmusic / Aura Player 等完整致谢与许可信息见根目录 [README.md](../README.md) 与 [NOTICE.md](../NOTICE.md)。

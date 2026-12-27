@@ -10,7 +10,7 @@ Compose 界面，并在 `com.xiaomi.subscreencenter` 的系统音乐页 `MamlVie
 
 背屏实拍见 [根目录 README 的截图](../README.md#背屏截图)。
 
-当前为 **1.0.0**（正式版）。安装后桌面应用名、模块名、设置页顶部大标题与标签均为 **AliveSrear**，
+当前为 **1.0.1**（正式版）。安装后桌面应用名、模块名、设置页顶部大标题与标签均为 **AliveSrear**，
 启动图标使用专为背屏设计的 AliveSrear 渐变标（自适应图标 + 传统密度图标）。
 
 ## 功能
@@ -101,7 +101,7 @@ Release 签名按 Gradle 属性 → 环境变量 → `local.properties` 的顺�
 2. 在 LSPosed 中启用模块，作用域只勾选 `com.xiaomi.subscreencenter`。
 3. 确认背屏设置里的「音乐服务」开关打开。
 4. 禁用其它会注入背屏音乐页的模块，避免抢占同一页面。
-5. 桌面会出现「AliveSrear」应用，打开设置页底部显示版本 1.0.0。
+5. 桌面会出现「AliveSrear」应用，打开设置页底部显示版本 1.0.1。
    点击「重启背屏应用」会请求 root 权限并强制重启系统背屏服务；如果失败，手动重启。
 6. 使用 AliveSmusic 或其它音乐 App 播放，打开背屏系统音乐页。
 7. 在「AliveSrear」应用里可修改背屏界面、歌词、歌词时机偏移、息屏显示和帧率设置。
@@ -133,3 +133,35 @@ LSPosed 日志过滤 `[AliveSmusicRear]`：
 - 音乐白名单的定位方式参考了 [REAREye](https://github.com/killerprojecte/REAREye)（GPL-3.0）。
 - 界面组件使用 [Miuix](https://github.com/compose-miuix-ui/miuix)（Apache-2.0）。
 - 模块 APK 已随包附带 `assets/NOTICE.md` 和 `assets/licenses/` 下的许可证文本；完整来源与修改记录见仓库根目录 [NOTICE.md](../NOTICE.md)。发布时请同时提供对应版本的源码链接。
+
+## 使用 GitHub Actions 打包发布
+
+仓库已配置 `.github/workflows/release.yml`，推 tag 后由 GitHub 服务器构建、签名并创建 **draft release**（草稿），确认后手动发布。
+
+发布前在 GitHub 仓库的 `Settings → Secrets and variables → Actions` 添加：
+
+- `RELEASE_KEYSTORE_BASE64`：release keystore 文件的 Base64 文本
+- `RELEASE_STORE_PASSWORD`：keystore 密码
+- `RELEASE_KEY_ALIAS`：签名 key 的 alias
+- `RELEASE_KEY_PASSWORD`：签名 key 的密码
+
+生成 Base64（任选其一）：
+
+```bash
+base64 -w 0 your-release.jks
+```
+
+```powershell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("your-release.jks"))
+```
+
+发布步骤：
+
+```bash
+git tag v1.0.1
+git push origin v1.0.1
+```
+
+workflow 会校验 tag 与 `versionName` 一致，构建 release APK，校验 `AndroidManifest` 和签名，生成 SHA-256，并创建带 APK、校验文件、`LICENSE` 和 `NOTICE.md` 的草稿 release。确认无误后再在 GitHub 上点击发布。
+
+也可以在 Actions 页面手动运行 `Release` workflow，输入已存在的 tag。workflow 不会把 keystore 提交进仓库。

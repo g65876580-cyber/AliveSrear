@@ -7,7 +7,8 @@ AliveSrear 是独立的 LSPosed 模块，包名 `btm.m.alivesmusic.rearhook`，�
 - **许可证随包附带**：模块 APK 内置 `assets/NOTICE.md`，以及 `assets/licenses/` 下的 AGPL-3.0、Apache-2.0、LGPL-3.0、GPL-3.0、MPL-2.0、MIT 等许可证文本。
 - **补齐第三方来源声明**：补充 DexKit 2.3.0、Xposed API 82、REAREye 等第三方说明，并更新 COUI-Kit 17.0.0 的来源记录。
 - **文档说明**：模块 README 补充许可证随包分发的说明。
-- **无功能性改动**：不涉及界面、手势、歌词、动画、震动、性能或稳定性逻辑变化。
+- **版本显示修复**：修复设置页仍把模块版本显示为 1.0.0、导致 hook 版本状态误判的问题。
+- **其余无功能性改动**：不涉及界面、手势、歌词、动画、震动、性能或稳定性逻辑变化。
 
 ## 升级说明
 

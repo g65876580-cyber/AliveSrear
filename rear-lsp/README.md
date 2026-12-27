@@ -132,3 +132,4 @@ LSPosed 日志过滤 `[AliveSmusicRear]`：
   （Aura Player 的二次修改版本，AGPL-3.0-or-later）提取。
 - 音乐白名单的定位方式参考了 [REAREye](https://github.com/killerprojecte/REAREye)（GPL-3.0）。
 - 界面组件使用 [Miuix](https://github.com/compose-miuix-ui/miuix)（Apache-2.0）。
+- 模块 APK 已随包附带 `assets/NOTICE.md` 和 `assets/licenses/` 下的许可证文本；完整来源与修改记录见仓库根目录 [NOTICE.md](../NOTICE.md)。发布时请同时提供对应版本的源码链接。

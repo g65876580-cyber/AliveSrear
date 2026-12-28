@@ -95,6 +95,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -113,6 +114,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.basic.Checkbox
 import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -163,7 +166,6 @@ import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.preference.ArrowPreference as MiuixArrowPreference
 import top.yukonga.miuix.kmp.preference.CheckboxPreference
-import top.yukonga.miuix.kmp.preference.SliderPreference as MiuixSliderPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
 
@@ -306,6 +308,13 @@ internal fun BlacklistAppsPage(
     var loading by remember { mutableStateOf(true) }
     var query by remember { mutableStateOf("") }
     val background = settingsBackground(dark)
+    val searchBackdropDraw: ContentDrawScope.() -> Unit = remember(background) {
+        {
+            drawRect(background)
+            drawContent()
+        }
+    }
+    val searchBackdrop = rememberLayerBackdrop(onDraw = searchBackdropDraw)
 
     LaunchedEffect(Unit) {
         apps = withContext(Dispatchers.IO) { loadApps(context) }
@@ -356,7 +365,9 @@ internal fun BlacklistAppsPage(
                 .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)),
         ) {
             Column(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .layerBackdrop(searchBackdrop),
             ) {
                 Text(
                     "勾选后，这些播放器播放时背屏会实时恢复系统音乐页；切换到其他播放器后自动恢复 AliveSrear 界面。当前已选 ${moduleConfig.blacklistApps.size} 个。",
@@ -422,6 +433,7 @@ internal fun BlacklistAppsPage(
                     query = query,
                     onQueryChange = { query = it },
                     placeholder = "搜索应用名或包名",
+                    backdrop = searchBackdrop,
                 )
             }
         }

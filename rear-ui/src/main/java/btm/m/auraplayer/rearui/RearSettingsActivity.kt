@@ -179,7 +179,6 @@ import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.preference.ArrowPreference as MiuixArrowPreference
 import top.yukonga.miuix.kmp.preference.CheckboxPreference
-import top.yukonga.miuix.kmp.preference.SliderPreference as MiuixSliderPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
 
@@ -224,6 +223,9 @@ class RearSettingsActivity : ComponentActivity() {
 
 private enum class SettingsPage { OOBE, MAIN, AUTO_SEARCH_APPS, BLACKLIST_APPS }
 
+/** New file-based OOBE marker. The old SharedPreferences flag is intentionally ignored so 1.0.2 shows OOBE once to everyone. */
+private const val OOBE_COMPLETED_FILE = "oobe_completed"
+
 private enum class SettingsCategory(val title: String, val summary: String) {
     APPEARANCE("外观与布局", "界面主题、颜色模式、位置宽高与电量显示"),
     LYRICS("歌词", "歌词字号、行距、主题、时机与模糊"),
@@ -254,14 +256,26 @@ private fun RearSettingsScreen() {
         RearColorMode.LIGHT -> false
         RearColorMode.SYSTEM -> isSystemInDarkTheme()
     }
-    val oobePrefs = remember { context.getSharedPreferences("rear_oobe", Context.MODE_PRIVATE) }
-    var oobeCompleted by remember { mutableStateOf(oobePrefs.getBoolean("completed", false)) }
-    var page by remember { mutableStateOf(if (oobeCompleted) SettingsPage.MAIN else SettingsPage.OOBE) }
+    val oobeMarker = remember { File(context.filesDir, OOBE_COMPLETED_FILE) }
+    var page by remember { mutableStateOf(if (oobeMarker.exists()) SettingsPage.MAIN else SettingsPage.OOBE) }
+    var pendingOobeCompletion by remember { mutableStateOf(false) }
     var category by remember { mutableStateOf<SettingsCategory?>(null) }
-    fun completeOobe() {
-        oobePrefs.edit().putBoolean("completed", true).apply()
-        oobeCompleted = true
+    fun skipOobe() {
         page = SettingsPage.MAIN
+    }
+    fun finishOobe() {
+        page = SettingsPage.MAIN
+        pendingOobeCompletion = true
+    }
+    // Persist only after the final OOBE page has actually moved to the main settings page.
+    LaunchedEffect(page, pendingOobeCompletion) {
+        if (page == SettingsPage.MAIN && pendingOobeCompletion) {
+            runCatching {
+                oobeMarker.parentFile?.mkdirs()
+                oobeMarker.writeText("completed\n")
+            }
+            pendingOobeCompletion = false
+        }
     }
 
     BackHandler(enabled = page == SettingsPage.OOBE) {
@@ -359,8 +373,8 @@ private fun RearSettingsScreen() {
                     context = context,
                     rearConfig = rearConfig,
                     dark = dark,
-                    onFinish = { completeOobe() },
-                    onSkip = { completeOobe() },
+                    onFinish = { finishOobe() },
+                    onSkip = { skipOobe() },
                 )
 
                 SettingsPage.MAIN -> MainSettingsPage(
@@ -938,6 +952,7 @@ private fun MainSettingsPage(
                                 summary = "正值向右、负值向左（±50% 屏宽）",
                                 valueText = uiOffsetPercentLabel(rearConfig.batteryOffsetX),
                                 valueRange = (-REAR_BATTERY_OFFSET_LIMIT * 100f)..(REAR_BATTERY_OFFSET_LIMIT * 100f),
+                                centerValue = 0f,
                                 startAction = {
                                     SettingsIconBadge(
                                         ImageVector.vectorResource(R.drawable.ic_rear_swap_horiz),
@@ -960,6 +975,7 @@ private fun MainSettingsPage(
                                 summary = "正值向下、负值向上（±50% 屏高）",
                                 valueText = uiOffsetPercentLabel(rearConfig.batteryOffsetY),
                                 valueRange = (-REAR_BATTERY_OFFSET_LIMIT * 100f)..(REAR_BATTERY_OFFSET_LIMIT * 100f),
+                                centerValue = 0f,
                                 startAction = {
                                     SettingsIconBadge(
                                         ImageVector.vectorResource(R.drawable.ic_rear_line_spacing),
@@ -1029,7 +1045,7 @@ private fun MainSettingsPage(
                             accent = BadgeBlue,
                         ) { theme -> persistRear { it.copy(theme = theme) } }
                         if (rearConfig.theme == PlayerTheme.BLUR) {
-                            MiuixSliderPreference(
+                            ZeroTickSliderPreference(
                                 value = rearConfig.controlBlurStrength * 100f,
                                 onValueChange = { raw ->
                                     val next = (raw.roundToInt() / 100f).coerceIn(0f, 3f)
@@ -1042,6 +1058,7 @@ private fun MainSettingsPage(
                                 summary = "仅「模糊」界面主题生效",
                                 valueText = "${(rearConfig.controlBlurStrength * 100f).roundToInt()}%",
                                 valueRange = 0f..300f,
+                                centerValue = 100f,
                                 startAction = {
                                     SettingsIconBadge(
                                         ImageVector.vectorResource(R.drawable.ic_rear_auto_awesome),
@@ -1093,14 +1110,10 @@ private fun MainSettingsPage(
                         ZeroTickSliderPreference(
                             value = lyricOffsetDraft,
                             onValueChange = { raw ->
-                                val previous = lyricOffsetDraft.roundToInt()
                                 val snapped = (raw / LYRIC_OFFSET_STEP_MS).roundToInt() * LYRIC_OFFSET_STEP_MS
                                 lyricOffsetDraft = snapped
                                     .coerceIn(-REAR_LYRIC_OFFSET_LIMIT_MS, REAR_LYRIC_OFFSET_LIMIT_MS)
                                     .toFloat()
-                                if (snapped == 0 && previous != 0) {
-                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                }
                                 // Persist on every stepped change rather than waiting for a drag-end
                                 // callback: Miuix's slider does not report taps on its track that way.
                                 if (lyricOffsetDraft.roundToInt() != rearConfig.lyricOffsetMs) {
@@ -1117,6 +1130,7 @@ private fun MainSettingsPage(
                             summary = "正值让歌词高亮延后，负值让它提前（±2000 ms）",
                             valueText = lyricOffsetLabel(lyricOffsetDraft.roundToInt()),
                             valueRange = -REAR_LYRIC_OFFSET_LIMIT_MS.toFloat()..REAR_LYRIC_OFFSET_LIMIT_MS.toFloat(),
+                            centerValue = 0f,
                             startAction = {
                                 SettingsIconBadge(
                                     ImageVector.vectorResource(R.drawable.ic_rear_schedule),
@@ -1177,7 +1191,7 @@ private fun MainSettingsPage(
                             accent = BadgePink,
                         ) { checked -> persistRear { it.copy(lyricBlurEnabled = checked) } }
                         if (rearConfig.lyricBlurEnabled) {
-                            MiuixSliderPreference(
+                            ZeroTickSliderPreference(
                                 value = rearConfig.lyricBlurStrength * 100f,
                                 onValueChange = { raw ->
                                     val next = (raw.roundToInt() / 100f)
@@ -1191,6 +1205,7 @@ private fun MainSettingsPage(
                                 summary = "0%–${(REAR_LYRIC_BLUR_MAX * 100f).roundToInt()}%，100% 为默认强度",
                                 valueText = "${(rearConfig.lyricBlurStrength * 100f).roundToInt()}%",
                                 valueRange = 0f..(REAR_LYRIC_BLUR_MAX * 100f),
+                                centerValue = 100f,
                                 startAction = {
                                     SettingsIconBadge(
                                         ImageVector.vectorResource(R.drawable.ic_rear_auto_awesome),
@@ -1385,6 +1400,12 @@ private fun MainSettingsPage(
             if (autoSearchVisible) {
                 pageItem(key = "auto_search") {
                     SettingsSection("歌词自动搜索") {
+                        SettingsInfoRow(
+                            title = "提示",
+                            summary = "请关闭音乐 App 的车载歌词，避免歌词无法正常搜索加载。",
+                            icon = MiuixIcons.Symbol.Search.toImageVector(),
+                            accent = BadgeOrange,
+                        )
                         SettingsSwitchPreference(
                             title = "仅对所选应用自动搜索",
                             summary = "关闭时自动搜索所有应用",
@@ -2092,7 +2113,7 @@ private fun RearPreviewPanel(
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
         )
 
-        MiuixSliderPreference(
+        ZeroTickSliderPreference(
             value = config.uiWidthScale * 100f,
             onValueChange = { raw ->
                 val next = (raw.roundToInt() / 100f)
@@ -2112,6 +2133,7 @@ private fun RearPreviewPanel(
             summary = "宽度比例，50%–${(fitMaxWidthScale * 100f).roundToInt()}%，内容自适应重排",
             valueText = "${(config.uiWidthScale * 100f).roundToInt()}%",
             valueRange = (REAR_UI_SCALE_MIN * 100f)..(fitMaxWidthScale * 100f),
+            centerValue = 100f,
             startAction = {
                 SettingsIconBadge(
                     ImageVector.vectorResource(R.drawable.ic_rear_swap_horiz),
@@ -2120,7 +2142,7 @@ private fun RearPreviewPanel(
             },
             insideMargin = PreferencePadding,
         )
-        MiuixSliderPreference(
+        ZeroTickSliderPreference(
             value = config.uiHeightScale * 100f,
             onValueChange = { raw ->
                 val next = (raw.roundToInt() / 100f)
@@ -2140,6 +2162,7 @@ private fun RearPreviewPanel(
             summary = "高度比例，50%–${(fitMaxHeightScale * 100f).roundToInt()}%，内容自适应重排",
             valueText = "${(config.uiHeightScale * 100f).roundToInt()}%",
             valueRange = (REAR_UI_SCALE_MIN * 100f)..(fitMaxHeightScale * 100f),
+            centerValue = 100f,
             startAction = {
                 SettingsIconBadge(
                     ImageVector.vectorResource(R.drawable.ic_rear_line_spacing),
@@ -2175,6 +2198,7 @@ private fun RearPreviewPanel(
             summary = "正值向右、负值向左（±75% 屏宽）",
             valueText = uiOffsetPercentLabel(config.uiOffsetX),
             valueRange = (-REAR_UI_OFFSET_LIMIT * 100f)..(REAR_UI_OFFSET_LIMIT * 100f),
+            centerValue = 0f,
             startAction = {
                 SettingsIconBadge(
                     ImageVector.vectorResource(R.drawable.ic_rear_swap_horiz),
@@ -2210,6 +2234,7 @@ private fun RearPreviewPanel(
             summary = "正值向下、负值向上（±75% 屏高）",
             valueText = uiOffsetPercentLabel(config.uiOffsetY),
             valueRange = (-REAR_UI_OFFSET_LIMIT * 100f)..(REAR_UI_OFFSET_LIMIT * 100f),
+            centerValue = 0f,
             startAction = {
                 SettingsIconBadge(
                     ImageVector.vectorResource(R.drawable.ic_rear_line_spacing),

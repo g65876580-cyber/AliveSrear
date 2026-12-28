@@ -167,14 +167,19 @@ internal class RearMediaHub(
     }
 
     private fun select(sessions: List<MediaController>) {
-        val playing = sessions.firstOrNull { controller ->
-            controller.playbackState?.state == PlaybackState.STATE_PLAYING &&
-                !controller.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).isNullOrBlank()
+        val playable = sessions.filter { controller ->
+            !controller.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).isNullOrBlank()
         }
-        val next = playing ?: sessions.firstOrNull { controller ->
-            val title = controller.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
-            !title.isNullOrBlank()
-        } ?: sessions.firstOrNull { it.metadata != null } ?: sessions.firstOrNull()
+        val playing = playable.filter { controller ->
+            controller.playbackState?.state == PlaybackState.STATE_PLAYING
+        }
+        // If several players are active at once, a blacklisted player must not hide a
+        // non-blacklisted player's card. Prefer a playing non-blacklisted session.
+        val next = playing.firstOrNull { it.packageName !in moduleConfig.blacklistApps }
+            ?: playing.firstOrNull()
+            ?: playable.firstOrNull()
+            ?: sessions.firstOrNull { it.metadata != null }
+            ?: sessions.firstOrNull()
 
         if (next?.sessionToken == controller?.sessionToken && next != null) {
             setCurrentPackage(next.packageName)
@@ -415,6 +420,10 @@ internal class RearMediaHub(
             old.autoSearchApps != config.autoSearchApps
         val sourceChanged = old.lyricSource != config.lyricSource
         val retryRequested = old.lyricSearchRevision != config.lyricSearchRevision
+        val blacklistChanged = old.blacklistApps != config.blacklistApps
+        if (blacklistChanged) {
+            refresh()
+        }
         if (!filterChanged && !sourceChanged && !retryRequested) return
         resetLyricRetryState()
         if (sourceChanged || retryRequested) {

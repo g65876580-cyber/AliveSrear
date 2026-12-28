@@ -31,6 +31,7 @@ import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.withoutVisualEffect
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -167,7 +168,6 @@ import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.preference.ArrowPreference as MiuixArrowPreference
 import top.yukonga.miuix.kmp.preference.CheckboxPreference
-import top.yukonga.miuix.kmp.preference.SliderPreference as MiuixSliderPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
 
@@ -206,7 +206,7 @@ import kotlin.math.roundToInt
 
 internal val PreferencePadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
 internal val FrameRateCapOptions = listOf(0, 1, 5, 10, 15, 24, 30, 45, 60, 90, 120)
-internal const val MODULE_VERSION = "1.0.1"
+internal const val MODULE_VERSION = "1.0.2"
 internal const val LYRIC_OFFSET_STEP_MS = 50
 
 internal val BadgePurple = Color(0xFF7464FC)
@@ -363,7 +363,11 @@ internal fun ZeroTickSliderPreference(
     valueRange: ClosedFloatingPointRange<Float>,
     startAction: (@Composable () -> Unit)? = null,
     insideMargin: PaddingValues = PreferencePadding,
+    centerValue: Float? = null,
 ) {
+    val view = LocalView.current
+    val markerValue = centerValue ?: ((valueRange.start + valueRange.endInclusive) / 2f)
+    var lastValue by remember { mutableFloatStateOf(value) }
     BasicComponent(
         insideMargin = insideMargin,
         title = title,
@@ -383,19 +387,33 @@ internal fun ZeroTickSliderPreference(
             }
         },
         bottomAction = {
-            Box(modifier = Modifier.fillMaxWidth()) {
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                 Slider(
                     value = value,
-                    onValueChange = onValueChange,
+                    onValueChange = { next ->
+                        val crossedCenter = (lastValue < markerValue && next >= markerValue) ||
+                            (lastValue > markerValue && next <= markerValue)
+                        if (crossedCenter && next != lastValue) {
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        }
+                        lastValue = next
+                        onValueChange(next)
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     valueRange = valueRange,
                     onValueChangeFinished = onValueChangeFinished,
                 )
-                // Zero marker: a short horizontal dash over the centre of the track.
+                // Marker line and haptic both sit at the slider's declared default value.
+                val rangeSpan = (valueRange.endInclusive - valueRange.start).takeIf { it != 0f } ?: 1f
+                val markerFraction = ((markerValue - valueRange.start) / rangeSpan).coerceIn(0f, 1f)
+                val markerWidth = 10.dp
+                val markerOffset = (maxWidth * markerFraction - markerWidth / 2f)
+                    .coerceIn(0.dp, (maxWidth - markerWidth).coerceAtLeast(0.dp))
                 Box(
                     modifier = Modifier
-                        .align(Alignment.Center)
-                        .width(10.dp)
+                        .align(Alignment.CenterStart)
+                        .offset(x = markerOffset)
+                        .width(markerWidth)
                         .height(1.5.dp)
                         .background(MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.58f)),
                 )
@@ -494,6 +512,7 @@ internal fun AodLayoutGroup(
         summary = "正值向右、负值向左（±50%）",
         valueText = uiOffsetPercentLabel(offsetX),
         valueRange = (-REAR_AOD_OFFSET_LIMIT * 100f)..(REAR_AOD_OFFSET_LIMIT * 100f),
+        centerValue = 0f,
         startAction = {
             SettingsIconBadge(ImageVector.vectorResource(R.drawable.ic_rear_swap_horiz), accent)
         },
@@ -507,6 +526,7 @@ internal fun AodLayoutGroup(
         summary = "正值向下、负值向上（±50%）",
         valueText = uiOffsetPercentLabel(offsetY),
         valueRange = (-REAR_AOD_OFFSET_LIMIT * 100f)..(REAR_AOD_OFFSET_LIMIT * 100f),
+        centerValue = 0f,
         startAction = {
             SettingsIconBadge(ImageVector.vectorResource(R.drawable.ic_rear_line_spacing), accent)
         },
@@ -520,6 +540,7 @@ internal fun AodLayoutGroup(
         summary = "50%–200%",
         valueText = "${(scale * 100f).roundToInt()}%",
         valueRange = (REAR_AOD_SCALE_MIN * 100f)..(REAR_AOD_SCALE_MAX * 100f),
+        centerValue = 100f,
         startAction = {
             SettingsIconBadge(ImageVector.vectorResource(R.drawable.ic_rear_speed), accent)
         },
@@ -538,34 +559,20 @@ internal fun SimpleSliderPreference(
     valueRange: ClosedFloatingPointRange<Float>,
     startAction: (@Composable () -> Unit)? = null,
     insideMargin: PaddingValues = PreferencePadding,
+    centerValue: Float? = null,
 ) {
-    BasicComponent(
-        insideMargin = insideMargin,
+    // Kept as an alias so every settings slider uses the same track, center marker and haptic.
+    ZeroTickSliderPreference(
+        value = value,
+        onValueChange = onValueChange,
+        onValueChangeFinished = onValueChangeFinished,
         title = title,
         summary = summary,
+        valueText = valueText,
+        valueRange = valueRange,
         startAction = startAction,
-        endActions = {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.CenterVertically)
-                    .weight(1f, fill = false),
-            ) {
-                Text(
-                    text = valueText,
-                    fontSize = MiuixTheme.textStyles.body2.fontSize,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantActions,
-                )
-            }
-        },
-        bottomAction = {
-            Slider(
-                value = value,
-                onValueChange = onValueChange,
-                modifier = Modifier.fillMaxWidth(),
-                valueRange = valueRange,
-                onValueChangeFinished = onValueChangeFinished,
-            )
-        },
+        insideMargin = insideMargin,
+        centerValue = centerValue,
     )
 }
 
@@ -659,19 +666,39 @@ internal fun SettingsSearchField(
     onQueryChange: (String) -> Unit,
     modifier: Modifier = Modifier,
     placeholder: String = "搜索设置项",
+    backdrop: Backdrop? = null,
 ) {
     val dark = MiuixTheme.colorScheme.background.luminance() < 0.5f
     val shape = RoundedCornerShape(26.dp)
     val surface = if (dark) Color(0xFF242426) else Color(0xFFFFFFFF)
     val stroke = if (dark) Color(0xFF3B3B3E) else Color(0xFFE2E2E8)
     val muted = if (dark) Color(0xFF9B9BA6) else Color(0xFF797981)
-    Row(
-        modifier = modifier
+    val fieldModifier = if (backdrop != null) {
+        Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .drawBackdrop(
+                backdrop = backdrop,
+                shape = { shape },
+                effects = {
+                    vibrancy()
+                    blur(4.dp.toPx())
+                    lens(10.dp.toPx(), 24.dp.toPx(), depthEffect = true, chromaticAberration = true)
+                },
+                highlight = { Highlight.Default.copy(alpha = 0.65f) },
+                shadow = { Shadow.Default },
+            )
+    } else {
+        Modifier
             .fillMaxWidth()
             .height(52.dp)
             .clip(shape)
             .background(surface)
             .border(1.dp, stroke, shape)
+    }
+    Row(
+        modifier = modifier
+            .then(fieldModifier)
             .padding(start = 16.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

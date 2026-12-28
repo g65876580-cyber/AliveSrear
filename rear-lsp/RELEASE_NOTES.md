@@ -1,21 +1,21 @@
-# AliveSrear v1.0.1
+# AliveSrear v1.0.2
 
-AliveSrear 是独立的 LSPosed 模块，包名 `btm.m.alivesmusic.rearhook`，不修改 AliveSmusic 主程序。本版是 **1.0.1 正式版**，功能和界面与 1.0.0 一致，主要是补齐模块 APK 内的许可证与第三方来源声明。
+AliveSrear 是独立的 LSPosed 模块，包名 `btm.m.alivesmusic.rearhook`，不修改 AliveSmusic 主程序。本版是 **1.0.2 正式版**，主要修复 OOBE、黑名单搜索栏输入法和多播放器黑名单行为。
 
 ## 更新内容
 
-- **许可证随包附带**：模块 APK 内置 `assets/NOTICE.md`，以及 `assets/licenses/` 下的 AGPL-3.0、Apache-2.0、LGPL-3.0、GPL-3.0、MPL-2.0、MIT 等许可证文本。
-- **补齐第三方来源声明**：补充 DexKit 2.3.0、Xposed API 82、REAREye 等第三方说明，并更新 COUI-Kit 17.0.0 的来源记录。
-- **文档说明**：模块 README 补充许可证随包分发的说明。
-- **版本显示修复**：修复设置页仍把模块版本显示为 1.0.0、导致 hook 版本状态误判的问题。
-- **其余无功能性改动**：不涉及界面、手势、歌词、动画、震动、性能或稳定性逻辑变化。
+- **OOBE 重新触发与完成标记**：1.0.2 首次启动时，所有人都会重新看到一次初始引导；完成最后一页进入主设置界面后才写入新的完成标记文件，未完成则下次仍会显示。卸载重装也会重新显示。
+- **黑名单搜索栏**：修复弹出输入法时整个页面和搜索栏被顶到屏幕顶部的问题；恢复搜索框液态玻璃效果，搜索栏停在键盘上方。
+- **多播放器黑名单**：多个播放器同时播放时，优先选择未被加入黑名单的播放器。例如网易云在黑名单中、Apple Music 同时在播放时，背屏保留 Apple Music 的音乐卡片，不再直接回退到系统音乐页。
+- **设置页提示与滑杆统一**：OOBE 最后一页和「歌词搜索与缓存」页新增关闭音乐 App 车载歌词的提示；所有设置滑杆统一在默认参数位置显示标线，并在跨过默认值时触发轻微震动。
+- **版本显示**：设置页模块版本同步为 1.0.2。
 
 ## 升级说明
 
-1. 可从 v1.0.0 及更早正式版直接覆盖安装（需使用同一发布签名）。
+1. 可从 v1.0.0 / v1.0.1 正式版直接覆盖安装（需使用同一发布签名）。
 2. LSPosed 作用域只需要勾选 `com.xiaomi.subscreencenter`。
 3. 更新后如果没有立即看到变化，重新打开一次系统背屏音乐页，或在设置里点「重启背屏应用」。
-4. 本版仅补充许可证与声明，设置和功能与 1.0.0 相同。
+4. 1.0.2 首次打开设置页会显示一次 OOBE；完成最后一页进入主界面后才会记录为已完成，跳过不会记录。
 
 ## 安装
 
@@ -27,10 +27,10 @@ AliveSrear 是独立的 LSPosed 模块，包名 `btm.m.alivesmusic.rearhook`，�
 
 ## 校验
 
-- 文件：`AliveSrear-v1.0.1.apk`
+- 文件：`AliveSrear-v1.0.2.apk`
 - 大小：打包后填写
 - SHA-256：打包后填写
 - 签名证书：发布签名（非 debug 签名）
-- 版本：versionName `1.0.1`，versionCode `25`，targetSdk `36`
+- 版本：versionName `1.0.2`，versionCode `26`，targetSdk `36`
 
 许可证：AGPL-3.0-or-later。上游 AliveSmusic / Aura Player 等完整致谢与许可信息见根目录 [README.md](../README.md) 与 [NOTICE.md](../NOTICE.md)。

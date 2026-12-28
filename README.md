@@ -19,7 +19,7 @@
   <a href="https://github.com/g65876580-cyber/AliveSrear/releases"><img src="https://img.shields.io/github/v/release/g65876580-cyber/AliveSrear?style=flat-square" alt="GitHub Release"></a>
   <img src="https://img.shields.io/badge/Platform-Android_13%2B-green?style=flat-square&logo=android" alt="Android 13+">
   <img src="https://img.shields.io/badge/License-AGPL--3.0--or--later-blue?style=flat-square" alt="License">
-  <img src="https://img.shields.io/badge/Status-1.0.1-green?style=flat-square" alt="1.0.1">
+  <img src="https://img.shields.io/badge/Status-1.0.2-green?style=flat-square" alt="1.0.2">
 </p>
 
 > **非官方模块**：AliveSrear 与 AliveSmusic、Aura Player 官方没有隶属关系。

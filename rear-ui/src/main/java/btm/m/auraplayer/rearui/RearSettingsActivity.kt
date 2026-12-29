@@ -1257,6 +1257,13 @@ private fun MainSettingsPage(
                             accent = BadgeRed,
                         ) { checked -> persistRear { it.copy(showVolume = checked) } }
                         SettingsSwitchPreference(
+                            title = "控制页歌手行显示歌词",
+                            summary = "开启后，控制页歌手行优先显示当前歌词；没有歌词时显示歌手",
+                            checked = rearConfig.showArtistLyrics,
+                            icon = ImageVector.vectorResource(R.drawable.ic_rear_translate),
+                            accent = BadgeBlue,
+                        ) { checked -> persistRear { it.copy(showArtistLyrics = checked) } }
+                        SettingsSwitchPreference(
                             title = "左右滑动切歌",
                             summary = "切上一首建议先往右轻划一点再往左，避免误触发系统的打开相机手势",
                             checked = rearConfig.swipeTracks,

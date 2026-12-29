@@ -22,8 +22,10 @@ import btm.m.auraplayer.rearui.RearLivePreviewSnapshot
 import btm.m.auraplayer.rearui.RearLyricSource
 import btm.m.auraplayer.rearui.RearModuleConfig
 import de.robv.android.xposed.XposedBridge
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.security.MessageDigest
 
 /**
  * Feeds the cloned rear UI from whatever media session is currently active.
@@ -511,9 +513,21 @@ internal class RearMediaHub(
     }
 
     private fun saveBitmap(songKey: String, bitmap: Bitmap): String {
-        val file = File(context.cacheDir, "rear_art_${songKey.hashCode()}.jpg")
         return runCatching {
-            FileOutputStream(file).use { out -> bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out) }
+            val bytes = ByteArrayOutputStream().use { out ->
+                if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)) return@runCatching ""
+                out.toByteArray()
+            }
+            // QQ Music may publish a placeholder bitmap first and the real cover in a later
+            // metadata update. A content-addressed filename changes the URI when the image
+            // changes, so Coil does not keep serving the cached placeholder or half image.
+            val hash = MessageDigest.getInstance("SHA-256").digest(bytes)
+                .take(8)
+                .joinToString("") { "%02x".format(it) }
+            val file = File(context.cacheDir, "rear_art_${songKey.hashCode()}_$hash.jpg")
+            if (!file.exists() || file.length() != bytes.size.toLong()) {
+                file.writeBytes(bytes)
+            }
             Uri.fromFile(file).toString()
         }.onFailure { log("save artwork failed: ${it.stackTraceToString()}") }.getOrDefault("")
     }

@@ -220,15 +220,15 @@ internal fun Modifier.playerTrackSwipe(
                 // actually claimed the drag. A tiny vertical wobble during a horizontal swipe
                 // still allows the track switch.
                 if (!state.verticalLocked) {
-                    // Left swipe goes to the previous track; right swipe goes to the next.
+                    // Left swipe goes to the next track; right swipe goes to the previous.
                     // Only a release past the track-switch threshold continues the hint
                     // across the title; a cancelled drag returns it to its origin side.
                     if (finalX <= -state.thresholdPx) {
                         state.hintExitForward = true
-                        onPrevious()
+                        onNext()
                     } else if (finalX >= state.thresholdPx) {
                         state.hintExitForward = true
-                        onNext()
+                        onPrevious()
                     }
                 }
                 state.verticalLocked = false

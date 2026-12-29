@@ -22,6 +22,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -127,7 +128,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -420,11 +424,13 @@ fun RearPlayerScreen(
     val trackSwipeState = rememberTrackSwipeState()
     var titleSwitchDirection by remember { mutableIntStateOf(1) }
     val switchNext: () -> Unit = {
-        titleSwitchDirection = 1
+        // next: old title exits left, new title enters from the right
+        titleSwitchDirection = -1
         model.next()
     }
     val switchPrevious: () -> Unit = {
-        titleSwitchDirection = -1
+        // previous: old title exits right, new title enters from the left
+        titleSwitchDirection = 1
         model.previous()
     }
     LaunchedEffect(trackSwipeState.dragging) {
@@ -933,6 +939,10 @@ fun RearPlayerScreen(
                 titleColor = ink,
                 artistColor = subInk,
                 displayMode = displayMode,
+                model = model,
+                lyricOffsetMs = rearConfig.lyricOffsetMs,
+                showArtistLyrics = rearConfig.showArtistLyrics,
+                animateControlLyrics = !isScreenOff,
                 swipeEnabled = rearConfig.swipeTracks && displayMode != RearDisplayMode.AOD,
                 swipeHapticEnabled = rearConfig.hapticFeedbackEnabled && rearConfig.swipeTracksHaptic,
                 swipeState = trackSwipeState,
@@ -1599,6 +1609,10 @@ private fun RearTitleHeader(
     titleColor: Color,
     artistColor: Color,
     displayMode: RearDisplayMode,
+    model: AuraViewModel,
+    lyricOffsetMs: Int,
+    showArtistLyrics: Boolean,
+    animateControlLyrics: Boolean,
     swipeEnabled: Boolean,
     swipeHapticEnabled: Boolean,
     swipeState: TrackSwipeState,
@@ -1615,6 +1629,19 @@ private fun RearTitleHeader(
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalHapticFeedback.current
+    var controlShowArtistFirst by remember { mutableStateOf(false) }
+    var controlTrackKey by remember { mutableStateOf(trackKey) }
+    LaunchedEffect(trackKey, animateControlLyrics, showArtistLyrics) {
+        val newTrack = trackKey != controlTrackKey
+        controlTrackKey = trackKey
+        if (newTrack && animateControlLyrics && showArtistLyrics) {
+            controlShowArtistFirst = true
+            delay(700L)
+            controlShowArtistFirst = false
+        } else if (!animateControlLyrics || !showArtistLyrics) {
+            controlShowArtistFirst = false
+        }
+    }
     var verticalPastThreshold by remember { mutableStateOf(false) }
     LaunchedEffect(swipeState.dragging) {
         if (!swipeState.dragging) verticalPastThreshold = false
@@ -1687,19 +1714,24 @@ private fun RearTitleHeader(
             AnimatedContent(
                 targetState = Triple(trackKey, title, artist),
                 transitionSpec = {
-                    val direction = switchDirection
-                    val exitOffset: (Int) -> Int = { if (direction < 0) -it else it }
-                    val enterOffset: (Int) -> Int = { if (direction < 0) it else -it }
-                    // Exit accelerates away; the next title decelerates in after a short
-                    // hand-off delay so the two movements read as one continuous gesture.
-                    (slideInHorizontally(
-                        animationSpec = tween(300, delayMillis = 140, easing = LinearOutSlowInEasing),
-                    ) { enterOffset(it) } +
-                        fadeIn(tween(220, delayMillis = 140, easing = LinearOutSlowInEasing))) togetherWith
-                        (slideOutHorizontally(
-                            animationSpec = tween(220, easing = FastOutLinearInEasing),
-                        ) { exitOffset(it) } +
-                            fadeOut(tween(180, easing = FastOutLinearInEasing)))
+                    if (!animateControlLyrics) {
+                        // Screen off / AOD: no slide, fade or blur; switch the text immediately.
+                        (fadeIn(snap()) togetherWith fadeOut(snap())) using SizeTransform(clip = false)
+                    } else {
+                        val direction = switchDirection
+                        val exitOffset: (Int) -> Int = { if (direction < 0) -it else it }
+                        val enterOffset: (Int) -> Int = { if (direction < 0) it else -it }
+                        // Exit accelerates away; the next title decelerates in after a short
+                        // hand-off delay so the two movements read as one continuous gesture.
+                        (slideInHorizontally(
+                            animationSpec = tween(300, delayMillis = 140, easing = LinearOutSlowInEasing),
+                        ) { enterOffset(it) } +
+                            fadeIn(tween(220, delayMillis = 140, easing = LinearOutSlowInEasing))) togetherWith
+                            (slideOutHorizontally(
+                                animationSpec = tween(220, easing = FastOutLinearInEasing),
+                            ) { exitOffset(it) } +
+                                fadeOut(tween(180, easing = FastOutLinearInEasing))) using SizeTransform(clip = false)
+                    }
                 },
                 label = "trackTitleSwitch",
                 modifier = Modifier
@@ -1711,16 +1743,14 @@ private fun RearTitleHeader(
                     ),
             ) { (_, targetTitle, targetArtist) ->
                 val titleBlur by this.transition.animateFloat(
-                    transitionSpec = { tween(220, easing = FastOutSlowInEasing) },
+                    transitionSpec = { tween(420, easing = FastOutSlowInEasing) },
                     label = "trackTitleBlur",
                 ) { state -> if (state == EnterExitState.Visible) 0f else 1f }
-                val switchBlurModifier = Modifier.graphicsLayer {
-                    val blurPx = titleBlur * 6.dp.toPx()
-                    renderEffect = if (blurPx > 0.1f) {
-                        BlurEffect(blurPx, blurPx, TileMode.Decal)
-                    } else {
-                        null
-                    }
+                val titleBlurDp = if (animateControlLyrics) (titleBlur * 8f).dp else 0.dp
+                val switchBlurModifier = if (titleBlurDp > 0.1.dp) {
+                    Modifier.blur(titleBlurDp, BlurredEdgeTreatment.Unbounded)
+                } else {
+                    Modifier
                 }
                 if (displayMode == RearDisplayMode.LYRICS) {
                     RearLyricHeaderMarquee(
@@ -1751,14 +1781,17 @@ private fun RearTitleHeader(
                                 .basicMarquee(),
                         )
                         if (displayMode != RearDisplayMode.AOD) {
-                            Text(
-                                text = targetArtist,
-                                color = artistColor,
-                                fontSize = artistSize,
-                                lineHeight = artistLineHeight,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.fillMaxWidth(),
+                            RearControlSubtitle(
+                                artist = targetArtist,
+                                showArtistFirst = controlShowArtistFirst,
+                                model = model,
+                                lyricOffsetMs = lyricOffsetMs,
+                                showArtistLyrics = showArtistLyrics,
+                                animate = animateControlLyrics,
+                                artistColor = artistColor,
+                                sungColor = titleColor,
+                                artistSize = artistSize,
+                                artistLineHeight = artistLineHeight,
                             )
                         }
                     }
@@ -1775,6 +1808,150 @@ private fun RearTitleHeader(
             )
         }
     }
+}
+
+private sealed interface ControlSubtitleTarget {
+    data class Artist(val text: String) : ControlSubtitleTarget
+    data class Lyric(val index: Int, val line: LyricLine) : ControlSubtitleTarget
+}
+
+@Composable
+private fun RearControlSubtitle(
+    artist: String,
+    showArtistFirst: Boolean,
+    model: AuraViewModel,
+    lyricOffsetMs: Int,
+    showArtistLyrics: Boolean,
+    animate: Boolean,
+    artistColor: Color,
+    sungColor: Color,
+    artistSize: TextUnit,
+    artistLineHeight: TextUnit,
+) {
+    val lyricState = remember(model, lyricOffsetMs, showArtistLyrics) {
+        derivedStateOf {
+            if (!showArtistLyrics) return@derivedStateOf null as Pair<Int, LyricLine>?
+            val clock = (model.position - lyricOffsetMs.toLong()).coerceAtLeast(0L)
+            var index = -1
+            for (i in model.lyrics.indices) {
+                if (model.lyrics[i].start <= clock) index = i else break
+            }
+            if (index >= 0) index to model.lyrics[index] else null
+        }
+    }
+    if (!animate) {
+        // Screen off / AOD: no blur, no crossfade, no per-word invalidation; switch directly.
+        val state = lyricState.value
+        val text = if (showArtistLyrics && state != null) state.second.text else artist
+        Text(
+            text = if (text.isBlank()) artist else text,
+            color = artistColor,
+            fontSize = artistSize,
+            lineHeight = artistLineHeight,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        return
+    }
+    val state = lyricState.value
+    val showLyric = showArtistLyrics && !showArtistFirst && state != null &&
+        state.second.text.isNotBlank()
+    val target: ControlSubtitleTarget = if (showLyric) {
+        ControlSubtitleTarget.Lyric(state!!.first, state.second)
+    } else {
+        ControlSubtitleTarget.Artist(artist)
+    }
+    AnimatedContent(
+        targetState = target,
+        transitionSpec = {
+            (fadeIn(tween(360, easing = FastOutSlowInEasing)) togetherWith
+                fadeOut(tween(280, easing = FastOutLinearInEasing))) using SizeTransform(clip = false)
+        },
+        label = "controlSubtitle",
+    ) { content ->
+        val blur by this.transition.animateFloat(
+            transitionSpec = { tween(360, easing = FastOutSlowInEasing) },
+            label = "controlSubtitleBlur",
+        ) { state -> if (state == EnterExitState.Visible) 0f else 1f }
+        val blurDp = if (blur * 6f > 0.1f) (blur * 6f).dp else 0.dp
+        val blurModifier = if (blurDp > 0.1.dp) {
+            Modifier.blur(blurDp, BlurredEdgeTreatment.Unbounded)
+        } else {
+            Modifier
+        }
+        when (content) {
+            is ControlSubtitleTarget.Artist -> {
+                Text(
+                    text = content.text,
+                    color = artistColor,
+                    fontSize = artistSize,
+                    lineHeight = artistLineHeight,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth().then(blurModifier),
+                )
+            }
+            is ControlSubtitleTarget.Lyric -> {
+                RearControlLyricText(
+                    line = content.line,
+                    model = model,
+                    lyricOffsetMs = lyricOffsetMs,
+                    sungColor = sungColor,
+                    unsungColor = artistColor,
+                    fontSize = artistSize,
+                    lineHeight = artistLineHeight,
+                    modifier = blurModifier,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RearControlLyricText(
+    line: LyricLine,
+    model: AuraViewModel,
+    lyricOffsetMs: Int,
+    sungColor: Color,
+    unsungColor: Color,
+    fontSize: TextUnit,
+    lineHeight: TextUnit,
+    modifier: Modifier = Modifier,
+) {
+    val progress by remember(line, model, lyricOffsetMs) {
+        derivedStateOf {
+            val clock = (model.position - lyricOffsetMs.toLong()).coerceAtLeast(0L).toInt()
+            if (line.hasWordTiming()) {
+                line.sungCharProgress(clock)
+            } else if (clock >= line.start) {
+                line.text.length.toFloat()
+            } else {
+                0f
+            }
+        }
+    }
+    val text = line.text
+    val litCount = progress.toInt().coerceIn(0, text.length)
+    val annotated = remember(text, litCount, sungColor, unsungColor) {
+        buildAnnotatedString {
+            if (litCount > 0) {
+                withStyle(SpanStyle(color = sungColor)) { append(text.substring(0, litCount)) }
+            }
+            if (litCount < text.length) {
+                withStyle(SpanStyle(color = unsungColor)) { append(text.substring(litCount)) }
+            }
+        }
+    }
+    Text(
+        text = annotated,
+        color = unsungColor,
+        fontSize = fontSize,
+        lineHeight = lineHeight,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier.fillMaxWidth().basicMarquee(),
+    )
 }
 
 @Composable
@@ -1832,7 +2009,7 @@ private fun TrackSwipeHint(
         animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
         label = "swipeHintBlur",
     )
-    // Previous (left swipe) appears on the right/behind the finger; next (right swipe)
+    // Next (left swipe) appears on the right/behind the finger; previous (right swipe)
     // appears on the left/front so the capsule is not covered while dragging.
     val hintOnLeft = shownDirection < 0
     Box(

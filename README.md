@@ -19,7 +19,7 @@
   <a href="https://github.com/g65876580-cyber/AliveSrear/releases"><img src="https://img.shields.io/github/v/release/g65876580-cyber/AliveSrear?style=flat-square" alt="GitHub Release"></a>
   <img src="https://img.shields.io/badge/Platform-Android_13%2B-green?style=flat-square&logo=android" alt="Android 13+">
   <img src="https://img.shields.io/badge/License-AGPL--3.0--or--later-blue?style=flat-square" alt="License">
-  <img src="https://img.shields.io/badge/Status-1.0.3-green?style=flat-square" alt="1.0.3">
+  <img src="https://img.shields.io/badge/Status-1.0.4-green?style=flat-square" alt="1.0.4">
 </p>
 
 > **非官方模块**：AliveSrear 与 AliveSmusic、Aura Player 官方没有隶属关系。
@@ -39,7 +39,7 @@
 - **背屏音乐界面**：封面、歌名/歌手、播放进度、上一首/播放暂停/下一首、音量条与时长显示。
 - **界面主题**：流光、流光模糊、模糊、颜色、全屏、Material、One；支持 AMOLED 纯黑、明暗模式、背景模糊和多种歌词主题。
 - **手势操作**：歌名上滑进入歌词页、下滑返回控制页、左右滑切歌；单击专辑图切换控制/歌词页；双击背屏熄屏；点击歌词跳转；拖动进度条和音量条。
-- **歌词**：QQ 音乐逐字 QRC、网易云音乐、LRCLIB 自动回退；支持歌词时机偏移、字号、行距、翻译、罗马音、模糊强度、自定义字体和歌词滚动。
+- **歌词**：QQ 音乐逐字 QRC、网易云音乐、LRCLIB 自动回退；支持歌词时机偏移、字号、行距、翻译、罗马音、模糊强度、自定义字体和歌词滚动；控制页歌手行可切换显示逐字歌词。
 - **触觉反馈**：播放/暂停、上一首/下一首、滑动切歌、音量按钮和阈值/切歌提交均有震动；支持总开关和滑动切歌震动子开关。
 - **设置与预览**：毛玻璃设置页、真实背屏悬浮预览、控制/歌词/息屏预览切换、界面位置与宽高调整、OOBE 引导、预测返回手势。
 - **外观细节**：充电时电池绿色填充、闪电黄色；封面异步加载模糊渐变；播放器 Logo 开关。

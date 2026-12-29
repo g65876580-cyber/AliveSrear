@@ -70,6 +70,8 @@ data class RearScreenConfig(
     val hapticFeedbackEnabled: Boolean = true,
     /** Show the current player's app icon at the bottom-right corner of the cover art. */
     val showPlayerLogo: Boolean = true,
+    /** Replace the control-page artist line with the current lyric line when lyrics are available. */
+    val showArtistLyrics: Boolean = true,
     val lyricSize: LyricSize = LyricSize.EXTRA_SMALL,
     val lyricSpacing: RearLyricSpacing = RearLyricSpacing.NORMAL,
     /**
@@ -190,6 +192,7 @@ object RearScreenCodec {
         .put("swipeTracksHaptic", config.swipeTracksHaptic)
         .put("hapticFeedbackEnabled", config.hapticFeedbackEnabled)
         .put("showPlayerLogo", config.showPlayerLogo)
+        .put("showArtistLyrics", config.showArtistLyrics)
         .put("lyricSize", config.lyricSize.name)
         .put("lyricSpacing", config.lyricSpacing.name)
         .put("lyricOffsetMs", config.lyricOffsetMs.coerceIn(-REAR_LYRIC_OFFSET_LIMIT_MS, REAR_LYRIC_OFFSET_LIMIT_MS))
@@ -304,6 +307,7 @@ object RearScreenCodec {
                 defaults.hapticFeedbackEnabled,
             ),
             showPlayerLogo = json.optBoolean("showPlayerLogo", defaults.showPlayerLogo),
+            showArtistLyrics = json.optBoolean("showArtistLyrics", defaults.showArtistLyrics),
             lyricSize = json.optString("lyricSize").let { name ->
                 LyricSize.entries.firstOrNull { it.name == name } ?: defaults.lyricSize
             },

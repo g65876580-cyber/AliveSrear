@@ -1,14 +1,18 @@
-# AliveSrear v1.0.3
+# AliveSrear v1.0.4
 
-AliveSrear 是独立的 LSPosed 模块，包名 `btm.m.alivesmusic.rearhook`，不修改 AliveSmusic 主程序。本版是 **1.0.3 正式版**。
+AliveSrear 是独立的 LSPosed 模块，包名 `btm.m.alivesmusic.rearhook`，不修改 AliveSmusic 主程序。本版是 **1.0.4 正式版**。
 
 ## 更新内容
 
-- 修复了一个难绷的文案错误：滑动切歌提示里的「上一首 / 下一首」文字放反了。
+- **滑动切歌方向修正**：左滑下一首、右滑上一首；切歌提示与标题动画方向同步修正。
+- **控制页显示逐字歌词**：设置 → 播放与交互新增「控制页歌手行显示歌词」。开启后歌手行优先显示当前歌词，支持 QRC 逐字点亮；切歌时先显示歌手，随后模糊渐变成歌词；换句时模糊渐隐渐显。
+- **息屏低功耗**：息屏/AOD 状态下不播放歌词切换动画，也不做逐字刷新，直接显示当前歌词。
+- **切歌模糊调整**：标题切换模糊增强后收敛到 8dp，歌词行切换模糊 6dp，并关闭动画容器裁剪，尽量让模糊向外扩散。
+- **QQ 音乐封面修复**：按图片内容哈希保存封面，解决 QQ 先发占位图、后发真实封面时被 Coil 旧缓存卡住导致灰色或半张的问题。
 
 ## 升级说明
 
-1. 可从 v1.0.0 / v1.0.1 / v1.0.2 正式版直接覆盖安装（需使用同一发布签名）。
+1. 可从 v1.0.0 ～ v1.0.3 正式版直接覆盖安装（需使用同一发布签名）。
 2. LSPosed 作用域只需要勾选 `com.xiaomi.subscreencenter`。
 3. 更新后如果没有立即看到变化，重新打开一次系统背屏音乐页，或在设置里点「重启背屏应用」。
 
@@ -22,10 +26,10 @@ AliveSrear 是独立的 LSPosed 模块，包名 `btm.m.alivesmusic.rearhook`，�
 
 ## 校验
 
-- 文件：`AliveSrear-v1.0.3.apk`
+- 文件：`AliveSrear-v1.0.4.apk`
 - 大小：打包后填写
 - SHA-256：打包后填写
 - 签名证书：发布签名（非 debug 签名）
-- 版本：versionName `1.0.3`，versionCode `27`，targetSdk `36`
+- 版本：versionName `1.0.4`，versionCode `28`，targetSdk `36`
 
 许可证：AGPL-3.0-or-later。上游 AliveSmusic / Aura Player 等完整致谢与许可信息见根目录 [README.md](../README.md) 与 [NOTICE.md](../NOTICE.md)。

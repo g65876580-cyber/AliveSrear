@@ -31,6 +31,6 @@ AliveSrear 是独立的 LSPosed 模块，包名 `btm.m.alivesmusic.rearhook`，�
 - 大小：打包后填写
 - SHA-256：打包后填写
 - 签名证书：发布签名（非 debug 签名）
-- 版本：versionName `1.0.4`，versionCode `28`，targetSdk `36`
+- 版本：versionName `1.0.4`，versionCode `29`，targetSdk `36`
 
 许可证：AGPL-3.0-or-later。上游 AliveSmusic / Aura Player 等完整致谢与许可信息见根目录 [README.md](../README.md) 与 [NOTICE.md](../NOTICE.md)。

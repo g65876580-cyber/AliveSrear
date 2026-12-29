@@ -66,45 +66,21 @@ internal object RearLyricSearch {
                         .onFailure { Log.i(TAG, "qq lyric failed: ${it.message}") }
                         .getOrNull()
                     if (qq != null) return qq
-                    if (a.isNotBlank()) {
-                        val titleOnly = runCatching { qq(t, "", durationMs) }
-                            .onFailure { Log.i(TAG, "qq title-only lyric failed: ${it.message}") }
-                            .getOrNull()
-                        if (titleOnly != null) {
-                            Log.i(TAG, "qq title-only fallback matched")
-                            return titleOnly
-                        }
-                    }
+                    // QQ's own search already tries cleaned title-only queries while still
+                    // requiring the artist to match; do not bypass that here with an unqualified
+                    // title-only lookup (a same-name song by another singer would win).
                 }
                 RearLyricSource.NETEASE -> {
                     val netease = runCatching { netease(t, a, durationMs) }
                         .onFailure { Log.i(TAG, "netease lyric failed: ${it.message}") }
                         .getOrNull()
                     if (netease != null) return netease
-                    if (a.isNotBlank()) {
-                        val titleOnly = runCatching { netease(t, "", durationMs) }
-                            .onFailure { Log.i(TAG, "netease title-only lyric failed: ${it.message}") }
-                            .getOrNull()
-                        if (titleOnly != null) {
-                            Log.i(TAG, "netease title-only fallback matched")
-                            return titleOnly
-                        }
-                    }
                 }
                 RearLyricSource.LRCLIB -> {
                     val lrclib = runCatching { lrclib(t, a, durationMs) }
                         .onFailure { Log.i(TAG, "lrclib lyric failed: ${it.message}") }
                         .getOrNull()
                     if (lrclib != null) return lrclib
-                    if (a.isNotBlank()) {
-                        val titleOnly = runCatching { lrclib(t, "", durationMs) }
-                            .onFailure { Log.i(TAG, "lrclib title-only lyric failed: ${it.message}") }
-                            .getOrNull()
-                        if (titleOnly != null) {
-                            Log.i(TAG, "lrclib title-only fallback matched")
-                            return titleOnly
-                        }
-                    }
                 }
                 RearLyricSource.AUTO -> Unit
             }
@@ -131,7 +107,7 @@ internal object RearLyricSearch {
     )
 
     private fun netease(title: String, artist: String, durationMs: Long): Result? {
-        val query = URLEncoder.encode("$title $artist".trim(), "UTF-8")
+        val query = URLEncoder.encode("${primaryName(title)} ${primaryName(artist)}".trim(), "UTF-8")
         val search = httpGet(
             "https://music.163.com/api/search/get?s=$query&type=1&limit=10",
             mapOf("Referer" to "https://music.163.com/"),
@@ -237,21 +213,26 @@ internal object RearLyricSearch {
         durationMs: Long,
     ): Candidate? {
         if (candidates.isEmpty()) return null
-        val nt = normalize(title)
-        val na = normalize(artist)
+        val titleNames = names(title)
+        val artistNames = names(artist)
         var best: Candidate? = null
         var bestScore = Int.MIN_VALUE
         for (candidate in candidates) {
-            val ct = normalize(candidate.title)
-            val ca = normalize(candidate.artist)
-            var score = 0
-            if (ct == nt && nt.isNotEmpty()) score += 100
-            else if (nt.isNotEmpty() && (ct.contains(nt) || nt.contains(ct))) score += 55
-            else if (tokenOverlap(nt, ct) >= 0.5f) score += 25
-            if (na.isNotEmpty() && ca.isNotEmpty()) {
-                if (ca == na) score += 30
-                else if (ca.contains(na) || na.contains(ca)) score += 18
-                else if (tokenOverlap(na, ca) >= 0.5f) score += 10
+            val candidateTitles = names(candidate.title)
+            val candidateArtists = names(candidate.artist)
+            val titleScore = titleNames.maxOfOrNull { nt ->
+                candidateTitles.maxOfOrNull { ct -> titleMatchScore(nt, ct) } ?: 0
+            } ?: 0
+            // Reject a song whose artist clearly belongs to a different singer. Without this,
+            // a title-only QQ/NetEase result such as "太阳 - 邱振哲" wins over "太陽 - ヨルシカ".
+            val artistMatched = artistNames.isEmpty() ||
+                artistNames.any { na -> candidateArtists.any { ca -> artistMatch(na, ca) } }
+            if (!artistMatched) continue
+            var score = titleScore
+            if (artistNames.isNotEmpty()) {
+                score += if (artistNames.any { it in candidateArtists }) 30
+                else if (artistNames.any { na -> candidateArtists.any { ca -> na.contains(ca) || ca.contains(na) } }) 18
+                else 10
             }
             if (durationMs > 0 && candidate.durationMs > 0) {
                 val diff = abs(candidate.durationMs - durationMs)
@@ -267,6 +248,31 @@ internal object RearLyricSearch {
             }
         }
         return if (bestScore >= 20 || candidates.size == 1) best else null
+    }
+
+    private fun titleMatchScore(nt: String, ct: String): Int = when {
+        nt.isNotEmpty() && ct == nt -> 100
+        nt.isNotEmpty() && ct.isNotEmpty() && (ct.contains(nt) || nt.contains(ct)) -> 55
+        tokenOverlap(nt, ct) >= 0.5f -> 25
+        else -> 0
+    }
+
+    private fun artistMatch(na: String, ca: String): Boolean =
+        na.isNotEmpty() && ca.isNotEmpty() && (
+            ca == na || ca.contains(na) || na.contains(ca) || tokenOverlap(na, ca) >= 0.5f
+            )
+
+    private fun primaryName(value: String): String =
+        value.replace(Regex("[（(\\[].*?[）)\\]]"), " ").replace(Regex("\\s+"), " ").trim()
+
+    private fun names(value: String): List<String> {
+        val base = value.trim()
+        if (base.isEmpty()) return emptyList()
+        val primary = primaryName(base)
+        val aliases = Regex("[（(\\[]([^）)\\]]+)[）)\\]]").findAll(base)
+            .map { it.groupValues[1] }
+            .toList()
+        return (listOf(primary) + aliases).map(::normalize).filter { it.isNotEmpty() }.distinct()
     }
 
     private fun normalize(value: String): String =

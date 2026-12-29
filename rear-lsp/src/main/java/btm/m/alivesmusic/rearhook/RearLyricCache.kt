@@ -48,6 +48,7 @@ internal class RearLyricCache(context: Context) {
         runCatching {
             if (!file.isFile) return
             val root = JSONObject(file.readText(Charsets.UTF_8))
+            if (root.optInt("version", 0) != CACHE_VERSION) return
             val array = root.optJSONArray("entries") ?: return
             for (i in 0 until array.length()) {
                 val obj = array.optJSONObject(i) ?: continue
@@ -82,7 +83,7 @@ internal class RearLyricCache(context: Context) {
                 )
             }
             val temp = File(file.parentFile, "$CACHE_FILE.tmp")
-            temp.writeText(JSONObject().put("version", 1).put("entries", array).toString(), Charsets.UTF_8)
+            temp.writeText(JSONObject().put("version", CACHE_VERSION).put("entries", array).toString(), Charsets.UTF_8)
             if (!temp.renameTo(file)) {
                 file.writeText(temp.readText(Charsets.UTF_8), Charsets.UTF_8)
                 temp.delete()
@@ -103,6 +104,8 @@ internal class RearLyricCache(context: Context) {
     companion object {
         private const val TAG = "[AliveSmusicRear]"
         private const val CACHE_FILE = "lyrics_cache.json"
+        // Bump when search matching changes; old cache entries may contain the wrong song.
+        private const val CACHE_VERSION = 2
         private const val MAX_ENTRIES = 100
     }
 }

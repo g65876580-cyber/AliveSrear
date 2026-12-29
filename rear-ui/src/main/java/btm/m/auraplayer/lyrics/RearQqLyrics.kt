@@ -48,26 +48,37 @@ object RearQqLyrics {
         val wantedTitle = title.trim()
         if (wantedTitle.isEmpty()) return null
         val wantedArtist = artist.trim()
-        val key = URLEncoder.encode("$wantedTitle $wantedArtist".trim(), "UTF-8")
         val headers = mapOf(
             "User-Agent" to USER_AGENT,
             "Referer" to "https://y.qq.com/",
         )
-        val searchText = httpGet(SEARCH_URL + key, headers) ?: return null
-        val data = JSONObject(searchText).optJSONObject("data") ?: return null
-        val songs = data.optJSONObject("song")?.optJSONArray("itemlist") ?: return null
-        val candidates = ArrayList<Candidate>(songs.length())
-        for (i in 0 until songs.length()) {
-            val song = songs.optJSONObject(i) ?: continue
-            val id = song.optLong("id").takeIf { it > 0L } ?: continue
-            val name = song.optString("name").takeIf { it.isNotBlank() } ?: continue
-            candidates += Candidate(id, name, song.optString("singer"))
+        val primaryTitle = primaryName(wantedTitle)
+        val primaryArtist = primaryName(wantedArtist)
+        // Query with metadata like "千鳥 (plover) ヨルシカ (yorushika)" returns no results
+        // on QQ; clean parenthetical aliases first, then try title+artist and title-only.
+        val queries = buildList {
+            if (primaryArtist.isNotBlank()) add("$primaryTitle $primaryArtist")
+            add(primaryTitle)
+        }.distinct()
+        for (query in queries) {
+            val key = URLEncoder.encode(query, "UTF-8")
+            val searchText = httpGet(SEARCH_URL + key, headers) ?: continue
+            val data = JSONObject(searchText).optJSONObject("data") ?: continue
+            val songs = data.optJSONObject("song")?.optJSONArray("itemlist") ?: continue
+            val candidates = ArrayList<Candidate>(songs.length())
+            for (i in 0 until songs.length()) {
+                val song = songs.optJSONObject(i) ?: continue
+                val id = song.optLong("id").takeIf { it > 0L } ?: continue
+                val name = song.optString("name").takeIf { it.isNotBlank() } ?: continue
+                candidates += Candidate(id, name, song.optString("singer"))
+            }
+            val best = pick(candidates, wantedTitle, wantedArtist) ?: continue
+            val found = lyrics(best, durationMs) ?: continue
+            Log.i(TAG, "qq ${best.id} '${best.title}' / '${best.artist}': " +
+                "${found.lineCount} lines, ${found.wordMarks} word marks")
+            return found
         }
-        val best = pick(candidates, wantedTitle, wantedArtist) ?: return null
-        val found = lyrics(best, durationMs) ?: return null
-        Log.i(TAG, "qq ${best.id} '${best.title}' / '${best.artist}': " +
-            "${found.lineCount} lines, ${found.wordMarks} word marks")
-        return found
+        return null
     }
 
     private fun lyrics(candidate: Candidate, durationMs: Long): Found? {
@@ -188,21 +199,26 @@ object RearQqLyrics {
 
     private fun pick(candidates: List<Candidate>, title: String, artist: String): Candidate? {
         if (candidates.isEmpty()) return null
-        val nt = normalize(title)
-        val na = normalize(artist)
+        val titleNames = names(title)
+        val artistNames = names(artist)
         var best: Candidate? = null
         var bestScore = Int.MIN_VALUE
         for (candidate in candidates) {
-            val ct = normalize(candidate.title)
-            val ca = normalize(candidate.artist)
-            var score = 0
-            if (ct == nt && nt.isNotEmpty()) score += 100
-            else if (nt.isNotEmpty() && (ct.contains(nt) || nt.contains(ct))) score += 55
-            else if (tokenOverlap(nt, ct) >= 0.5f) score += 25
-            if (na.isNotEmpty() && ca.isNotEmpty()) {
-                if (ca == na) score += 30
-                else if (ca.contains(na) || na.contains(ca)) score += 18
-                else if (tokenOverlap(na, ca) >= 0.5f) score += 10
+            val candidateTitles = names(candidate.title)
+            val candidateArtists = names(candidate.artist)
+            val titleScore = maxOf(
+                titleNames.maxOfOrNull { nt -> candidateTitles.maxOfOrNull { ct -> titleMatchScore(nt, ct) } ?: 0 } ?: 0,
+                0,
+            )
+            // A title-only result must never win when the artist is clearly another singer.
+            val artistMatched = artistNames.isEmpty() ||
+                artistNames.any { na -> candidateArtists.any { ca -> artistMatch(na, ca) } }
+            if (!artistMatched) continue
+            var score = titleScore
+            if (artistNames.isNotEmpty()) {
+                score += if (artistNames.any { it in candidateArtists }) 30
+                else if (artistNames.any { na -> candidateArtists.any { ca -> na.contains(ca) || ca.contains(na) } }) 18
+                else 10
             }
             if (score > bestScore) {
                 bestScore = score
@@ -210,6 +226,31 @@ object RearQqLyrics {
             }
         }
         return if (bestScore >= 20 || candidates.size == 1) best else null
+    }
+
+    private fun titleMatchScore(nt: String, ct: String): Int = when {
+        nt.isNotEmpty() && ct == nt -> 100
+        nt.isNotEmpty() && ct.isNotEmpty() && (ct.contains(nt) || nt.contains(ct)) -> 55
+        tokenOverlap(nt, ct) >= 0.5f -> 25
+        else -> 0
+    }
+
+    private fun artistMatch(na: String, ca: String): Boolean =
+        na.isNotEmpty() && ca.isNotEmpty() && (
+            ca == na || ca.contains(na) || na.contains(ca) || tokenOverlap(na, ca) >= 0.5f
+            )
+
+    private fun primaryName(value: String): String =
+        value.replace(Regex("[（(\\[].*?[）)\\]]"), " ").replace(Regex("\\s+"), " ").trim()
+
+    private fun names(value: String): List<String> {
+        val base = value.trim()
+        if (base.isEmpty()) return emptyList()
+        val primary = primaryName(base)
+        val aliases = Regex("[（(\\[]([^）)\\]]+)[）)\\]]").findAll(base)
+            .map { it.groupValues[1] }
+            .toList()
+        return (listOf(primary) + aliases).map(::normalize).filter { it.isNotEmpty() }.distinct()
     }
 
     private fun normalize(value: String): String =

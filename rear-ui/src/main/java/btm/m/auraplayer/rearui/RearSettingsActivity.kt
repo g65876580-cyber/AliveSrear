@@ -238,6 +238,7 @@ private enum class SettingsCategory(val title: String, val summary: String) {
 
 
 
+private const val ALIVESREAR_GITHUB = "https://github.com/g65876580-cyber/AliveSrear"
 private const val AURAPLAYER_GITHUB = "https://github.com/ColdP/AuraPlayer"
 private const val ALIVESMUSIC_GITHUB = "https://github.com/1989930042-pixel/AliveSmusic"
 private const val MIUIX_GITHUB = "https://github.com/compose-miuix-ui/miuix"
@@ -698,7 +699,7 @@ private fun MainSettingsPage(
     )
     val showAbout = matchesSettingsQuery(
         query, "开源", "致谢", "Aura Player", "Aura", "AliveSmusic", "REAREye", "Miuix", "项目",
-        "更新", "版本", "检查更新", "新版本",
+        "仓库", "GitHub", "更新", "版本", "检查更新", "新版本",
     )
     val showBackup = matchesSettingsQuery(
         query, "备份", "导入", "导出", "重置", "恢复默认", "配置",
@@ -1517,6 +1518,12 @@ private fun MainSettingsPage(
             if (aboutVisible) {
                 pageItem(key = "about") {
                     SettingsSection("关于与更新") {
+                        SettingsArrowPreference(
+                            title = "AliveSrear 仓库",
+                            summary = "本项目源码、更新与问题反馈（GitHub）",
+                            icon = ImageVector.vectorResource(R.drawable.ic_rear_code),
+                            accent = BadgeGreen,
+                        ) { openExternalUrl(context, ALIVESREAR_GITHUB) }
                         SettingsArrowPreference(
                             title = "初始引导",
                             summary = "重新查看环境检查和背屏预览使用提示",

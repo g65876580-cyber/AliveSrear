@@ -1880,7 +1880,7 @@ private fun TrackSwipeHint(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = if (shownDirection > 0) "‹ 上一首" else "下一首 ›",
+                text = if (shownDirection > 0) "‹ 下一首" else "上一首 ›",
                 color = ink,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
